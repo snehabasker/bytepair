@@ -1,0 +1,155 @@
+"""`Encoding`: pre-tokenize, run BPE per piece, handle special tokens. API mirrors tiktoken's."""
+
+from __future__ import annotations
+
+from collections.abc import Collection, Mapping, Sequence
+from typing import Literal
+
+import regex
+
+from .core import byte_pair_encode
+
+AllowedSpecial = Literal["all"] | Collection[str]
+
+
+class Encoding:
+    def __init__(
+        self,
+        name: str,
+        *,
+        pat_str: str,
+        mergeable_ranks: Mapping[bytes, int],
+        special_tokens: Mapping[str, int] | None = None,
+        explicit_n_vocab: int | None = None,
+    ) -> None:
+        special_tokens = dict(special_tokens or {})
+        missing = [b for b in range(256) if bytes([b]) not in mergeable_ranks]
+        if missing:
+            raise ValueError(
+                f"mergeable_ranks lacks {len(missing)} single bytes, e.g. {missing[:5]}"
+            )
+        ids = list(mergeable_ranks.values())
+        if len(set(ids)) != len(ids):
+            raise ValueError("mergeable_ranks has duplicate ranks")
+        clash = set(special_tokens.values()) & set(ids)
+        if clash:
+            raise ValueError(f"special token ids collide with ranks: {sorted(clash)[:5]}")
+
+        self.name = name
+        self.pat_str = pat_str
+        self.mergeable_ranks = dict(mergeable_ranks)
+        self.special_tokens = special_tokens
+        self.max_token_value = max(ids + list(special_tokens.values()))
+        if explicit_n_vocab is not None and explicit_n_vocab != self.max_token_value + 1:
+            raise ValueError(f"explicit_n_vocab={explicit_n_vocab} != max id + 1")
+
+        self._pat = regex.compile(pat_str)
+        self._decoder: dict[int, bytes] = {r: b for b, r in self.mergeable_ranks.items()}
+        self._decoder.update({r: s.encode("utf-8") for s, r in special_tokens.items()})
+        self._cache: dict[bytes, list[int]] = {}
+
+    def __repr__(self) -> str:
+        return f"<Encoding {self.name!r} n_vocab={self.n_vocab}>"
+
+    @property
+    def n_vocab(self) -> int:
+        return self.max_token_value + 1
+
+    @property
+    def special_tokens_set(self) -> set[str]:
+        return set(self.special_tokens)
+
+    # -- encoding ---------------------------------------------------------------------------
+
+    def encode_ordinary(self, text: str) -> list[int]:
+        """Encode, treating special-token strings as ordinary text."""
+        text = _fix_surrogates(text)
+        out: list[int] = []
+        for m in self._pat.finditer(text):
+            out.extend(self._encode_piece(m.group().encode("utf-8")))
+        return out
+
+    def encode(
+        self,
+        text: str,
+        *,
+        allowed_special: AllowedSpecial = frozenset(),
+        disallowed_special: AllowedSpecial = "all",
+    ) -> list[int]:
+        """Encode; special tokens in `allowed_special` become their id, any other special
+        token in `disallowed_special` raises (it usually means untrusted text is being fed in)."""
+        text = _fix_surrogates(text)
+        allowed = self.special_tokens_set if allowed_special == "all" else set(allowed_special)
+        disallowed = (
+            self.special_tokens_set - allowed
+            if disallowed_special == "all"
+            else set(disallowed_special)
+        )
+        if disallowed:
+            m = _special_regex(disallowed).search(text)
+            if m:
+                raise ValueError(
+                    f"text contains disallowed special token {m.group()!r}; pass it in "
+                    "allowed_special to encode it as a special token, or "
+                    "disallowed_special=() to encode it as ordinary text"
+                )
+        if not allowed:
+            return self.encode_ordinary(text)
+
+        out: list[int] = []
+        start = 0
+        for m in _special_regex(allowed).finditer(text):
+            out.extend(self.encode_ordinary(text[start : m.start()]))
+            out.append(self.special_tokens[m.group()])
+            start = m.end()
+        out.extend(self.encode_ordinary(text[start:]))
+        return out
+
+    def encode_single_token(self, text_or_bytes: str | bytes) -> int:
+        b = text_or_bytes.encode("utf-8") if isinstance(text_or_bytes, str) else text_or_bytes
+        if b in self.mergeable_ranks:
+            return self.mergeable_ranks[b]
+        s = b.decode("utf-8", errors="replace")
+        if s in self.special_tokens:
+            return self.special_tokens[s]
+        raise KeyError(text_or_bytes)
+
+    def _encode_piece(self, piece: bytes) -> list[int]:
+        hit = self._cache.get(piece)
+        if hit is None:
+            hit = byte_pair_encode(piece, self.mergeable_ranks)
+            if len(self._cache) < 100_000:
+                self._cache[piece] = hit
+        return hit
+
+    # -- decoding ---------------------------------------------------------------------------
+
+    def decode_bytes(self, tokens: Sequence[int]) -> bytes:
+        try:
+            return b"".join(self._decoder[t] for t in tokens)
+        except KeyError as e:
+            raise KeyError(f"unknown token id {e.args[0]}") from None
+
+    def decode(self, tokens: Sequence[int], errors: str = "replace") -> str:
+        """Tokens need not end on a UTF-8 boundary, hence errors="replace" by default."""
+        return self.decode_bytes(tokens).decode("utf-8", errors=errors)
+
+    def decode_single_token_bytes(self, token: int) -> bytes:
+        return self.decode_bytes([token])
+
+    def decode_tokens_bytes(self, tokens: Sequence[int]) -> list[bytes]:
+        return [self.decode_single_token_bytes(t) for t in tokens]
+
+
+def _special_regex(tokens: Collection[str]) -> regex.Pattern[str]:
+    # longest first so that a token that is a prefix of another never wins
+    return regex.compile("|".join(regex.escape(t) for t in sorted(tokens, key=len, reverse=True)))
+
+
+def _fix_surrogates(text: str) -> str:
+    """Lone surrogates cannot be UTF-8 encoded; replace them with U+FFFD like tiktoken does."""
+    try:
+        text.encode("utf-8")
+        return text
+    except UnicodeEncodeError:
+        return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
