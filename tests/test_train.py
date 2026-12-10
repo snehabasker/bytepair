@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from bpe_forge import patterns, train_bpe
-from bpe_forge.train import _merge_word, _train_from_counts, count_chunks
+from bytepair import patterns, train_bpe
+from bytepair.train import _merge_word, _train_from_counts, count_chunks
 
 from .conftest import CORPUS
 

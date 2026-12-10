@@ -37,7 +37,7 @@ def dump_tiktoken_bpe(ranks: Mapping[bytes, int], path: str | os.PathLike[str]) 
 
 
 def cache_dir() -> Path:
-    return Path(os.environ.get("BPE_FORGE_CACHE", Path.home() / ".cache" / "bpe-forge"))
+    return Path(os.environ.get("BYTEPAIR_CACHE", Path.home() / ".cache" / "bytepair"))
 
 
 def fetch(url: str, sha256: str, *, timeout: float = 60.0) -> bytes:

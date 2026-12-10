@@ -1,4 +1,4 @@
-"""bpe-forge: byte-level BPE tokenizers: training, and encoding byte-identical to tiktoken."""
+"""bytepair: byte-level BPE tokenizers: training, and encoding byte-identical to tiktoken."""
 
 from .core import byte_pair_encode, byte_pair_merge
 from .encoding import Encoding

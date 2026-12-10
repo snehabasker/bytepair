@@ -1,4 +1,4 @@
-# bpe-forge
+# bytepair
 
 Byte-level BPE tokenizers: **train** your own vocabulary, and **encode** with the published OpenAI
 vocabularies **byte-identically to [tiktoken](https://github.com/openai/tiktoken)**.
@@ -8,7 +8,7 @@ next (see [ROADMAP.md](ROADMAP.md)); it has to pass the same parity suite, so th
 specification it is tested against.
 
 ```python
-from bpe_forge import get_encoding, train_bpe
+from bytepair import get_encoding, train_bpe
 
 enc = get_encoding("cl100k_base")          # downloaded once, SHA-256 verified, cached
 enc.encode("hello world")                  # [15339, 1917]  (same as tiktoken)
@@ -20,8 +20,8 @@ res.encoding.encode("...")                 # train → use, same Encoding class
 ```
 
 ```
-bpe-forge train corpus/*.txt --vocab-size 8192 --special "<|endoftext|>" --out my.tiktoken
-bpe-forge encode "hello world" --encoding o200k_base
+bytepair train corpus/*.txt --vocab-size 8192 --special "<|endoftext|>" --out my.tiktoken
+bytepair encode "hello world" --encoding o200k_base
 ```
 
 ## Correctness: parity with tiktoken
@@ -33,11 +33,11 @@ bpe-forge encode "hello world" --encoding o200k_base
 | 300 random Unicode strings per encoding (Hypothesis) | identical |
 | Python 3.11 standard library, 1,304 files, 20.6 MB, 5.0M cl100k tokens | **0 mismatched files** (r50k, cl100k, o200k) |
 
-Run it yourself: `BPE_FORGE_PARITY=1 pytest -m parity` and `python benchmarks/parity_corpus.py`.
+Run it yourself: `BYTEPAIR_PARITY=1 pytest -m parity` and `python benchmarks/parity_corpus.py`.
 
 ## Performance (pure Python, one thread, Windows laptop)
 
-| | bpe-forge | tiktoken 0.14 (Rust) |
+| | bytepair | tiktoken 0.14 (Rust) |
 |---|---|---|
 | encode cl100k, 20.6 MB of Python source | 0.72 MB/s | 2.23 MB/s |
 | encode o200k | 0.69 MB/s | 3.77 MB/s |
@@ -55,14 +55,14 @@ never cross chunk boundaries. It decides what *can* be a token: a leading space 
 next word, digits group in 1–3, contractions split off. It uses possessive quantifiers (`++`),
 hence the `regex` module.
 
-**Encoding** ([core.py](src/bpe_forge/core.py)). Within a chunk, start from bytes and repeatedly
+**Encoding** ([core.py](src/bytepair/core.py)). Within a chunk, start from bytes and repeatedly
 merge the adjacent pair whose concatenation has the lowest rank, leftmost on ties. The naive loop
 rescans every pair after each merge: O(n²), which is pathological on a 10k-space chunk. Here pairs
 sit in a min-heap keyed by `(rank, position)` over a linked list of parts, with lazy invalidation
 of stale entries, so a chunk costs O(n log n). A Hypothesis test checks the heap version against
 the naive rule on random vocabularies.
 
-**Training** ([train.py](src/bpe_forge/train.py)). Count *unique* chunks once; then repeatedly
+**Training** ([train.py](src/bytepair/train.py)). Count *unique* chunks once; then repeatedly
 merge the most frequent pair. Each merge only touches the chunks containing that pair (inverted
 index `pair → chunks`, max-heap of counts with lazy deletion), so training doesn't rescan the
 corpus. Deliberate choices, each pinned by a test:
@@ -81,7 +81,7 @@ or as plain text via `disallowed_special=()`.
 ```
 uv sync --group dev
 uv run pytest                                  # unit tests, offline
-BPE_FORGE_PARITY=1 uv run pytest -m parity     # tiktoken parity (downloads ~10 MB once)
+BYTEPAIR_PARITY=1 uv run pytest -m parity     # tiktoken parity (downloads ~10 MB once)
 uv run ruff check .
 ```
 

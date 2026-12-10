@@ -5,9 +5,9 @@ import json
 
 import pytest
 
-from bpe_forge import Encoding, dump_tiktoken_bpe, load_tiktoken_bpe, patterns
-from bpe_forge.cli import main
-from bpe_forge.io import fetch, parse_tiktoken_bpe
+from bytepair import Encoding, dump_tiktoken_bpe, load_tiktoken_bpe, patterns
+from bytepair.cli import main
+from bytepair.io import fetch, parse_tiktoken_bpe
 
 
 def test_dump_load_roundtrip(trained, tmp_path):
@@ -28,7 +28,7 @@ def _file_url(path):
 
 
 def test_fetch_verifies_and_caches(tmp_path, monkeypatch):
-    monkeypatch.setenv("BPE_FORGE_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("BYTEPAIR_CACHE", str(tmp_path / "cache"))
     src = tmp_path / "f.tiktoken"
     src.write_bytes(b"AA== 0\n")
     digest = hashlib.sha256(b"AA== 0\n").hexdigest()
@@ -38,7 +38,7 @@ def test_fetch_verifies_and_caches(tmp_path, monkeypatch):
 
 
 def test_fetch_rejects_hash_mismatch(tmp_path, monkeypatch):
-    monkeypatch.setenv("BPE_FORGE_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("BYTEPAIR_CACHE", str(tmp_path / "cache"))
     src = tmp_path / "f.tiktoken"
     src.write_bytes(b"tampered")
     with pytest.raises(ValueError, match="hash mismatch"):
@@ -48,7 +48,7 @@ def test_fetch_rejects_hash_mismatch(tmp_path, monkeypatch):
 
 def test_fetch_replaces_corrupted_cache_entry(tmp_path, monkeypatch):
     cache = tmp_path / "cache"
-    monkeypatch.setenv("BPE_FORGE_CACHE", str(cache))
+    monkeypatch.setenv("BYTEPAIR_CACHE", str(cache))
     data = b"AA== 0\n"
     digest = hashlib.sha256(data).hexdigest()
     cache.mkdir()
