@@ -17,7 +17,7 @@ from pathlib import Path
 
 import tiktoken
 
-from bpe_forge import get_encoding
+from bytepair import get_encoding
 
 
 def load_corpus(root: Path, limit_mb: float) -> list[str]:

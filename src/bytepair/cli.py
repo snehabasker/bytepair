@@ -1,4 +1,4 @@
-"""`bpe-forge train|encode|decode`."""
+"""`bytepair train|encode|decode`."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from .train import train_bpe
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(prog="bpe-forge")
+    p = argparse.ArgumentParser(prog="bytepair")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     t = sub.add_parser("train", help="train a byte-level BPE vocabulary from text files")

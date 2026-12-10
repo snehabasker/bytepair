@@ -4,7 +4,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from bpe_forge import byte_pair_encode, byte_pair_merge
+from bytepair import byte_pair_encode, byte_pair_merge
 
 BYTES = {bytes([b]): b for b in range(256)}
 

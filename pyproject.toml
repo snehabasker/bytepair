@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "bpe-forge"
+name = "bytepair"
 version = "0.1.0.dev0"
 description = "Byte-level BPE tokenizers: training, and encoding byte-identical to tiktoken"
 readme = "README.md"
@@ -18,17 +18,17 @@ classifiers = [
 ]
 
 [project.scripts]
-bpe-forge = "bpe_forge.cli:main"
+bytepair = "bytepair.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8", "hypothesis>=6", "ruff>=0.6", "tiktoken>=0.8"]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/bpe_forge"]
+packages = ["src/bytepair"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["parity: compares against tiktoken on the published vocabularies (downloads ~10 MB once; set BPE_FORGE_PARITY=1)"]
+markers = ["parity: compares against tiktoken on the published vocabularies (downloads ~10 MB once; set BYTEPAIR_PARITY=1)"]
 
 [tool.ruff]
 line-length = 100

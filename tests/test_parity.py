@@ -1,6 +1,6 @@
 """Byte-exact parity with tiktoken on the published vocabularies.
 
-Opt-in (downloads the rank files once): BPE_FORGE_PARITY=1 pytest -m parity
+Opt-in (downloads the rank files once): BYTEPAIR_PARITY=1 pytest -m parity
 """
 
 from __future__ import annotations
@@ -13,11 +13,11 @@ from hypothesis import strategies as st
 
 pytestmark = [
     pytest.mark.parity,
-    pytest.mark.skipif(os.environ.get("BPE_FORGE_PARITY") != "1", reason="set BPE_FORGE_PARITY=1"),
+    pytest.mark.skipif(os.environ.get("BYTEPAIR_PARITY") != "1", reason="set BYTEPAIR_PARITY=1"),
 ]
 tiktoken = pytest.importorskip("tiktoken")
 
-from bpe_forge import get_encoding  # noqa: E402
+from bytepair import get_encoding  # noqa: E402
 
 NAMES = ["r50k_base", "p50k_base", "cl100k_base", "o200k_base"]
 

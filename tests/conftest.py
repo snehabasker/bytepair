@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from bpe_forge import train_bpe
+from bytepair import train_bpe
 
 CORPUS = [
     "the cat sat on the mat. the cat ate the rat.",

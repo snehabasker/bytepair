@@ -31,10 +31,10 @@ jobs:
           python-version: "3.12"
       - uses: actions/cache@v4
         with:
-          path: ~/.cache/bpe-forge
-          key: bpe-forge-vocab-v1
+          path: ~/.cache/bytepair
+          key: bytepair-vocab-v1
       - run: uv sync --group dev
       - run: uv run pytest -q -m parity
         env:
-          BPE_FORGE_PARITY: "1"
+          BYTEPAIR_PARITY: "1"
       - run: uv run python benchmarks/parity_corpus.py --encodings r50k_base cl100k_base o200k_base
