@@ -1,0 +1,19 @@
+name: Tokenization mismatch
+description: bytepair gives different ids than tiktoken or Hugging Face tokenizers
+labels: [bug, parity]
+body:
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: Python snippet with the text (use repr() for invisible characters), the encoding / tokenizer.json, and both outputs.
+      render: python
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: bytepair, tiktoken / tokenizers, Python, OS; and bytepair.BACKEND
+    validations:
+      required: true

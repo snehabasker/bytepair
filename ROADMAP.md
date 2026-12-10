@@ -16,8 +16,11 @@
   `tokenizer.json` (GPT-2 byte-to-unicode map, merges, added tokens, NFC/NFKC), Qwen2 pattern
   on the fast path. 0 mismatches against `tokenizers` for GPT-2 and Qwen2.5 on 19.5 MB; trained
   vocabularies export to identical HF tokenizers.
-- [ ] **M5: release engineering.** Wheels for Linux/macOS/Windows (cibuildwheel), PyPI trusted
-  publishing, semver + CHANGELOG, docs site.
+- [x] **M5: release engineering.** Version 0.1.0, CHANGELOG, typed package (`py.typed`,
+  `_core.pyi`), release workflow: abi3 wheels for Linux x86_64/aarch64, macOS x86_64/arm64,
+  Windows; every native wheel and the sdist installed and tested in a clean environment; PyPI
+  trusted publishing on `v*` tags; CONTRIBUTING and issue templates. Still to do: the first
+  publish (needs the PyPI trusted publisher configured by the maintainer).
 - [ ] **M6: domain tokenizer study.** Extend a base vocabulary for semiconductor text
   (follow-up to SiliconLM's fertility analysis) and measure fertility and downstream loss.
 
