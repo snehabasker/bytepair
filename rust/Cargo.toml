@@ -1,0 +1,26 @@
+[package]
+name = "bytepair-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Byte-level BPE: tiktoken-compatible encoding and deterministic training"
+repository = "https://github.com/snehabasker/bytepair"
+publish = false
+
+[lib]
+name = "bytepair_core"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+fancy-regex = "0.21"
+regex = "1"
+rustc-hash = "2"
+pyo3 = { version = "0.30", optional = true, features = ["abi3-py310"] }
+
+[features]
+# Python bindings (built by maturin); `cargo test` runs without them.
+python = ["dep:pyo3"]
+
+[profile.release]
+lto = true
+codegen-units = 1

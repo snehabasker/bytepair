@@ -29,7 +29,8 @@ from dataclasses import dataclass, field
 
 import regex
 
-from . import patterns
+from . import _backend, patterns
+from ._backend import Backend
 from .encoding import Encoding
 
 Pair = tuple[int, int]
@@ -60,14 +61,29 @@ def train_bpe(
     min_frequency: int = 2,
     name: str = "trained",
     progress: Callable[[int, bytes, int], None] | None = None,
+    backend: Backend | None = None,
 ) -> TrainResult:
     """Learn merges until `vocab_size` (including special tokens) is reached, or until no pair
-    occurs at least `min_frequency` times."""
+    occurs at least `min_frequency` times.
+
+    The Rust backend (default when built) materializes `texts` as a list; it produces the same
+    vocabulary as the Python reference. `progress` is only supported by the Python backend."""
     special_tokens = list(dict.fromkeys(special_tokens))
     if vocab_size < 256 + len(special_tokens):
         raise ValueError(f"vocab_size must be >= 256 + {len(special_tokens)} special tokens")
     if min_frequency < 1:
         raise ValueError("min_frequency must be >= 1")
+    backend = _backend.resolve(backend)
+    if backend == "rust" and progress is not None:
+        raise ValueError("progress callbacks need backend='python'")
+    if backend == "rust":
+        target = vocab_size - len(special_tokens)
+        vocab, merges, stopped = _backend.core().train(list(texts), target, pat_str, min_frequency)
+        ranks = {tok: i for i, tok in enumerate(vocab)}
+        specials = {tok: len(vocab) + i for i, tok in enumerate(special_tokens)}
+        enc = Encoding(name, pat_str=pat_str, mergeable_ranks=ranks, special_tokens=specials,
+                       backend="rust")
+        return TrainResult(enc, list(merges), stopped)
     return _train_from_counts(
         count_chunks(texts, pat_str), vocab_size, pat_str, special_tokens, min_frequency, name,
         progress,
@@ -162,7 +178,8 @@ def _train_from_counts(
                 push(pair)
 
     specials = {tok: len(vocab) + i for i, tok in enumerate(special_tokens)}
-    enc = Encoding(name, pat_str=pat_str, mergeable_ranks=ranks, special_tokens=specials)
+    enc = Encoding(name, pat_str=pat_str, mergeable_ranks=ranks, special_tokens=specials,
+                   backend="python")
     return TrainResult(enc, merges, stopped)
 
 

@@ -9,3 +9,7 @@ build/
 target/
 uv.lock
 *.tiktoken
+target/
+*.pyd
+*.so
+*.pdb

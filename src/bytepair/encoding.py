@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Collection, Mapping, Sequence
 from typing import Literal
 
 import regex
 
+from . import _backend
+from ._backend import Backend
 from .core import byte_pair_encode
 
 AllowedSpecial = Literal["all"] | Collection[str]
@@ -21,7 +24,9 @@ class Encoding:
         mergeable_ranks: Mapping[bytes, int],
         special_tokens: Mapping[str, int] | None = None,
         explicit_n_vocab: int | None = None,
+        backend: Backend | None = None,
     ) -> None:
+        """`backend`: "rust" (default when built), or "python" for the reference code."""
         special_tokens = dict(special_tokens or {})
         missing = [b for b in range(256) if bytes([b]) not in mergeable_ranks]
         if missing:
@@ -47,9 +52,15 @@ class Encoding:
         self._decoder: dict[int, bytes] = {r: b for b, r in self.mergeable_ranks.items()}
         self._decoder.update({r: s.encode("utf-8") for s, r in special_tokens.items()})
         self._cache: dict[bytes, list[int]] = {}
+        self.backend: Backend = _backend.resolve(backend)
+        self._core = (
+            _backend.core().CoreBPE(self.mergeable_ranks, special_tokens, pat_str)
+            if self.backend == "rust"
+            else None
+        )
 
     def __repr__(self) -> str:
-        return f"<Encoding {self.name!r} n_vocab={self.n_vocab}>"
+        return f"<Encoding {self.name!r} n_vocab={self.n_vocab} backend={self.backend}>"
 
     @property
     def n_vocab(self) -> int:
@@ -63,6 +74,11 @@ class Encoding:
 
     def encode_ordinary(self, text: str) -> list[int]:
         """Encode, treating special-token strings as ordinary text."""
+        if self._core is not None:
+            try:
+                return self._core.encode_ordinary(text)
+            except UnicodeEncodeError:  # lone surrogates; rare, so fix only on failure
+                return self._core.encode_ordinary(_fix_surrogates(text))
         text = _fix_surrogates(text)
         out: list[int] = []
         for m in self._pat.finditer(text):
@@ -79,31 +95,46 @@ class Encoding:
         """Encode; special tokens in `allowed_special` become their id, any other special
         token in `disallowed_special` raises (it usually means untrusted text is being fed in)."""
         text = _fix_surrogates(text)
-        allowed = self.special_tokens_set if allowed_special == "all" else set(allowed_special)
+        allowed = (
+            self.special_tokens_set
+            if allowed_special == "all"
+            else set(allowed_special) & self.special_tokens_set
+        )
         disallowed = (
             self.special_tokens_set - allowed
             if disallowed_special == "all"
             else set(disallowed_special)
         )
-        if disallowed:
-            m = _special_regex(disallowed).search(text)
-            if m:
-                raise ValueError(
-                    f"text contains disallowed special token {m.group()!r}; pass it in "
-                    "allowed_special to encode it as a special token, or "
-                    "disallowed_special=() to encode it as ordinary text"
-                )
+        # substring tests are much cheaper than a regex scan for the usual handful of specials
+        if disallowed and any(t in text for t in disallowed):
+            found = _special_regex(frozenset(disallowed)).search(text)
+            token = found.group() if found else next(t for t in disallowed if t in text)
+            raise ValueError(
+                f"text contains disallowed special token {token!r}; pass it in "
+                "allowed_special to encode it as a special token, or "
+                "disallowed_special=() to encode it as ordinary text"
+            )
         if not allowed:
             return self.encode_ordinary(text)
+        if self._core is not None:
+            return self._core.encode_with_special(text, allowed)
 
         out: list[int] = []
         start = 0
-        for m in _special_regex(allowed).finditer(text):
+        for m in _special_regex(frozenset(allowed)).finditer(text):
             out.extend(self.encode_ordinary(text[start : m.start()]))
             out.append(self.special_tokens[m.group()])
             start = m.end()
         out.extend(self.encode_ordinary(text[start:]))
         return out
+
+    def encode_ordinary_batch(self, texts: Sequence[str]) -> list[list[int]]:
+        if self._core is not None:
+            try:
+                return self._core.encode_ordinary_batch(list(texts))
+            except UnicodeEncodeError:
+                return self._core.encode_ordinary_batch([_fix_surrogates(t) for t in texts])
+        return [self.encode_ordinary(t) for t in texts]
 
     def encode_single_token(self, text_or_bytes: str | bytes) -> int:
         b = text_or_bytes.encode("utf-8") if isinstance(text_or_bytes, str) else text_or_bytes
@@ -125,6 +156,11 @@ class Encoding:
     # -- decoding ---------------------------------------------------------------------------
 
     def decode_bytes(self, tokens: Sequence[int]) -> bytes:
+        if self._core is not None:
+            try:
+                return self._core.decode_bytes(tokens)
+            except OverflowError:  # negative or > u32: cannot be a token id
+                pass
         try:
             return b"".join(self._decoder[t] for t in tokens)
         except KeyError as e:
@@ -141,7 +177,8 @@ class Encoding:
         return [self.decode_single_token_bytes(t) for t in tokens]
 
 
-def _special_regex(tokens: Collection[str]) -> regex.Pattern[str]:
+@functools.lru_cache(maxsize=64)
+def _special_regex(tokens: frozenset[str]) -> regex.Pattern[str]:
     # longest first so that a token that is a prefix of another never wins
     return regex.compile("|".join(regex.escape(t) for t in sorted(tokens, key=len, reverse=True)))
 

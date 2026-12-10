@@ -1,5 +1,6 @@
 """bytepair: byte-level BPE tokenizers: training, and encoding byte-identical to tiktoken."""
 
+from ._backend import DEFAULT as BACKEND
 from .core import byte_pair_encode, byte_pair_merge
 from .encoding import Encoding
 from .io import dump_tiktoken_bpe, load_tiktoken_bpe
@@ -9,6 +10,7 @@ from .train import TrainResult, train_bpe
 __version__ = "0.1.0.dev0"
 
 __all__ = [
+    "BACKEND",
     "Encoding",
     "TrainResult",
     "byte_pair_encode",
