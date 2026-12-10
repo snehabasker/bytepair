@@ -5,7 +5,8 @@
 //! A pair whose concatenation already exists reuses that token (ranks stay a bijection).
 
 use crate::bpe::Rank;
-use fancy_regex::Regex as FancyRegex;
+use crate::pretok::PreTokenizer;
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -19,22 +20,39 @@ pub struct TrainOutput {
     pub stopped_because: String,
 }
 
-pub fn count_chunks<'a>(
-    texts: impl IntoIterator<Item = &'a str>,
-    pattern: &FancyRegex,
-) -> Result<FxHashMap<Vec<u8>, u64>, fancy_regex::Error> {
-    let mut counts: FxHashMap<Vec<u8>, u64> = FxHashMap::default();
-    for text in texts {
-        for m in pattern.find_iter(text) {
-            let bytes = m?.as_str().as_bytes();
-            if let Some(c) = counts.get_mut(bytes) {
-                *c += 1;
+/// Count distinct pre-tokenized chunks, in parallel over texts (one map per rayon task,
+/// merged pairwise).
+pub fn count_chunks(
+    texts: &[String],
+    pretok: &PreTokenizer,
+) -> Result<FxHashMap<Vec<u8>, u64>, String> {
+    texts
+        .par_iter()
+        .try_fold(
+            FxHashMap::default,
+            |mut counts: FxHashMap<Vec<u8>, u64>, text| {
+                pretok.for_each(text, |piece| {
+                    let bytes = piece.as_bytes();
+                    if let Some(c) = counts.get_mut(bytes) {
+                        *c += 1;
+                    } else {
+                        counts.insert(bytes.to_vec(), 1);
+                    }
+                })?;
+                Ok(counts)
+            },
+        )
+        .try_reduce(FxHashMap::default, |mut a, b| {
+            let (mut a, b) = if a.len() >= b.len() {
+                (a, b)
             } else {
-                counts.insert(bytes.to_vec(), 1);
+                (b, std::mem::take(&mut a))
+            };
+            for (k, v) in b {
+                *a.entry(k).or_insert(0) += v;
             }
-        }
-    }
-    Ok(counts)
+            Ok(a)
+        })
 }
 
 /// Heap entry: max count first, then smallest (left, right) bytes.

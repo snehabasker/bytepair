@@ -95,25 +95,8 @@ class Encoding:
         """Encode; special tokens in `allowed_special` become their id, any other special
         token in `disallowed_special` raises (it usually means untrusted text is being fed in)."""
         text = _fix_surrogates(text)
-        allowed = (
-            self.special_tokens_set
-            if allowed_special == "all"
-            else set(allowed_special) & self.special_tokens_set
-        )
-        disallowed = (
-            self.special_tokens_set - allowed
-            if disallowed_special == "all"
-            else set(disallowed_special)
-        )
-        # substring tests are much cheaper than a regex scan for the usual handful of specials
-        if disallowed and any(t in text for t in disallowed):
-            found = _special_regex(frozenset(disallowed)).search(text)
-            token = found.group() if found else next(t for t in disallowed if t in text)
-            raise ValueError(
-                f"text contains disallowed special token {token!r}; pass it in "
-                "allowed_special to encode it as a special token, or "
-                "disallowed_special=() to encode it as ordinary text"
-            )
+        allowed, disallowed = self._special_sets(allowed_special, disallowed_special)
+        self._check_disallowed(text, disallowed)
         if not allowed:
             return self.encode_ordinary(text)
         if self._core is not None:
@@ -128,13 +111,73 @@ class Encoding:
         out.extend(self.encode_ordinary(text[start:]))
         return out
 
-    def encode_ordinary_batch(self, texts: Sequence[str]) -> list[list[int]]:
+    def encode_ordinary_batch(
+        self, texts: Sequence[str], *, num_threads: int | None = None
+    ) -> list[list[int]]:
+        """Encode many texts; the Rust backend runs them in parallel with the GIL released
+        (`num_threads=None`: one thread per core)."""
+        if self._core is None:
+            return [self.encode_ordinary(t) for t in texts]
+        return self._core_batch(list(texts), None, num_threads)
+
+    def encode_batch(
+        self,
+        texts: Sequence[str],
+        *,
+        num_threads: int | None = None,
+        allowed_special: AllowedSpecial = frozenset(),
+        disallowed_special: AllowedSpecial = "all",
+    ) -> list[list[int]]:
+        """`encode` for many texts, in parallel on the Rust backend."""
+        if self._core is None:
+            return [self.encode(t, allowed_special=allowed_special,
+                                disallowed_special=disallowed_special) for t in texts]
+        allowed, disallowed = self._special_sets(allowed_special, disallowed_special)
+        texts = list(texts)
+        for t in texts:
+            self._check_disallowed(t, disallowed)
+        return self._core_batch(texts, allowed or None, num_threads)
+
+    def _core_batch(self, texts, allowed, num_threads):
+        try:
+            return self._core.encode_batch(texts, allowed, num_threads)
+        except UnicodeEncodeError:
+            return self._core.encode_batch([_fix_surrogates(t) for t in texts], allowed,
+                                           num_threads)
+
+    def pretokenize(self, text: str) -> list[str]:
+        """The pieces BPE runs on (merges never cross piece boundaries)."""
+        text = _fix_surrogates(text)
         if self._core is not None:
-            try:
-                return self._core.encode_ordinary_batch(list(texts))
-            except UnicodeEncodeError:
-                return self._core.encode_ordinary_batch([_fix_surrogates(t) for t in texts])
-        return [self.encode_ordinary(t) for t in texts]
+            return _backend.core().pretokenize(self.pat_str, text)
+        return self._pat.findall(text)
+
+    def _special_sets(
+        self, allowed_special: AllowedSpecial, disallowed_special: AllowedSpecial
+    ) -> tuple[set[str], set[str]]:
+        allowed = (
+            self.special_tokens_set
+            if allowed_special == "all"
+            else set(allowed_special) & self.special_tokens_set
+        )
+        disallowed = (
+            self.special_tokens_set - allowed
+            if disallowed_special == "all"
+            else set(disallowed_special)
+        )
+        return allowed, disallowed
+
+    @staticmethod
+    def _check_disallowed(text: str, disallowed: set[str]) -> None:
+        # substring tests are much cheaper than a regex scan for the usual handful of specials
+        if disallowed and any(t in text for t in disallowed):
+            found = _special_regex(frozenset(disallowed)).search(text)
+            token = found.group() if found else next(t for t in disallowed if t in text)
+            raise ValueError(
+                f"text contains disallowed special token {token!r}; pass it in "
+                "allowed_special to encode it as a special token, or "
+                "disallowed_special=() to encode it as ordinary text"
+            )
 
     def encode_single_token(self, text_or_bytes: str | bytes) -> int:
         b = text_or_bytes.encode("utf-8") if isinstance(text_or_bytes, str) else text_or_bytes

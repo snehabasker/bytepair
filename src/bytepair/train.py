@@ -62,12 +62,14 @@ def train_bpe(
     name: str = "trained",
     progress: Callable[[int, bytes, int], None] | None = None,
     backend: Backend | None = None,
+    num_threads: int | None = None,
 ) -> TrainResult:
     """Learn merges until `vocab_size` (including special tokens) is reached, or until no pair
     occurs at least `min_frequency` times.
 
     The Rust backend (default when built) materializes `texts` as a list; it produces the same
-    vocabulary as the Python reference. `progress` is only supported by the Python backend."""
+    vocabulary as the Python reference, and pre-tokenizes in parallel (`num_threads=None`: one
+    thread per core). `progress` is only supported by the Python backend."""
     special_tokens = list(dict.fromkeys(special_tokens))
     if vocab_size < 256 + len(special_tokens):
         raise ValueError(f"vocab_size must be >= 256 + {len(special_tokens)} special tokens")
@@ -78,7 +80,9 @@ def train_bpe(
         raise ValueError("progress callbacks need backend='python'")
     if backend == "rust":
         target = vocab_size - len(special_tokens)
-        vocab, merges, stopped = _backend.core().train(list(texts), target, pat_str, min_frequency)
+        vocab, merges, stopped = _backend.core().train(
+            list(texts), target, pat_str, min_frequency, num_threads
+        )
         ranks = {tok: i for i, tok in enumerate(vocab)}
         specials = {tok: len(vocab) + i for i, tok in enumerate(special_tokens)}
         enc = Encoding(name, pat_str=pat_str, mergeable_ranks=ranks, special_tokens=specials,

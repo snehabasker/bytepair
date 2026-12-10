@@ -2,8 +2,8 @@
 
 use crate::bpe::{Rank, Ranks};
 use crate::encoder::{CoreBpe, Error};
+use crate::pretok::PreTokenizer;
 use crate::train::{count_chunks, train as train_impl};
-use fancy_regex::Regex as FancyRegex;
 use pyo3::exceptions::{PyKeyError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
@@ -14,6 +14,23 @@ fn to_py(e: Error) -> PyErr {
     match e {
         Error::UnknownToken(_) => PyKeyError::new_err(e.to_string()),
         _ => PyValueError::new_err(e.to_string()),
+    }
+}
+
+fn value_err(e: impl ToString) -> PyErr {
+    PyValueError::new_err(e.to_string())
+}
+
+/// A dedicated pool when `num_threads` is given, else None (= rayon's global pool).
+fn pool(num_threads: Option<usize>) -> PyResult<Option<rayon::ThreadPool>> {
+    match num_threads {
+        None => Ok(None),
+        Some(0) => Err(value_err("num_threads must be >= 1")),
+        Some(n) => rayon::ThreadPoolBuilder::new()
+            .num_threads(n)
+            .build()
+            .map(Some)
+            .map_err(value_err),
     }
 }
 
@@ -37,6 +54,11 @@ impl PyCoreBpe {
         })
     }
 
+    #[getter]
+    fn pretokenizer_kind(&self) -> &'static str {
+        self.inner.pretokenizer_kind()
+    }
+
     fn encode_ordinary(&self, py: Python<'_>, text: &str) -> PyResult<Vec<Rank>> {
         py.detach(|| self.inner.encode_ordinary(text))
             .map_err(to_py)
@@ -53,16 +75,20 @@ impl PyCoreBpe {
             .map_err(to_py)
     }
 
-    fn encode_ordinary_batch(
+    /// Encode many texts in parallel. `allowed`: None = ordinary encoding.
+    #[pyo3(signature = (texts, allowed=None, num_threads=None))]
+    fn encode_batch(
         &self,
         py: Python<'_>,
         texts: Vec<String>,
+        allowed: Option<HashSet<String>>,
+        num_threads: Option<usize>,
     ) -> PyResult<Vec<Vec<Rank>>> {
+        let pool = pool(num_threads)?;
+        let allowed: Option<FxHashSet<String>> = allowed.map(|a| a.into_iter().collect());
         py.detach(|| {
-            texts
-                .iter()
-                .map(|t| self.inner.encode_ordinary(t))
-                .collect::<Result<_, _>>()
+            self.inner
+                .encode_batch(&texts, allowed.as_ref(), pool.as_ref())
         })
         .map_err(to_py)
     }
@@ -79,8 +105,26 @@ impl PyCoreBpe {
     }
 }
 
+/// Split `text` into pre-tokenization pieces (`fancy=True` forces the backtracking engine).
+#[pyfunction]
+#[pyo3(signature = (pattern, text, fancy=false))]
+fn pretokenize(pattern: &str, text: &str, fancy: bool) -> PyResult<Vec<String>> {
+    let p = if fancy {
+        PreTokenizer::fancy(pattern)
+    } else {
+        PreTokenizer::new(pattern)
+    }
+    .map_err(value_err)?;
+    Ok(p.pieces(text)
+        .map_err(value_err)?
+        .into_iter()
+        .map(String::from)
+        .collect())
+}
+
 /// Returns (vocab: list[bytes] indexed by id, merges: list[tuple[bytes, bytes]], stopped: str).
 #[pyfunction]
+#[pyo3(signature = (texts, target, pattern, min_frequency, num_threads=None))]
 #[allow(clippy::type_complexity)]
 fn train<'py>(
     py: Python<'py>,
@@ -88,18 +132,24 @@ fn train<'py>(
     target: usize,
     pattern: &str,
     min_frequency: u64,
+    num_threads: Option<usize>,
 ) -> PyResult<(
     Vec<Bound<'py, PyBytes>>,
     Vec<(Bound<'py, PyBytes>, Bound<'py, PyBytes>)>,
     String,
 )> {
-    let re = FancyRegex::new(pattern).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let pretok = PreTokenizer::new(pattern).map_err(value_err)?;
+    let pool = pool(num_threads)?;
     let out = py
         .detach(|| {
-            let chunks = count_chunks(texts.iter().map(String::as_str), &re)?;
-            Ok::<_, fancy_regex::Error>(train_impl(chunks, target, min_frequency))
+            let count = || count_chunks(&texts, &pretok);
+            let chunks = match &pool {
+                Some(p) => p.install(count),
+                None => count(),
+            }?;
+            Ok::<_, String>(train_impl(chunks, target, min_frequency))
         })
-        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        .map_err(value_err)?;
     let vocab = out.vocab.iter().map(|b| PyBytes::new(py, b)).collect();
     let merges = out
         .merges
@@ -114,5 +164,6 @@ fn train<'py>(
 fn core_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyCoreBpe>()?;
     m.add_function(wrap_pyfunction!(train, m)?)?;
+    m.add_function(wrap_pyfunction!(pretokenize, m)?)?;
     Ok(())
 }

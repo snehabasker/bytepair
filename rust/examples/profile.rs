@@ -1,6 +1,11 @@
-//! cargo run --release --example profile -- <rank file> <pattern name> <text files...>
+//! Where does encode time go? Times pre-tokenization and BPE separately, in pure Rust.
+//!
+//! cargo run --release --example profile -- <rank file> <r50k|cl100k|o200k> <text file> [--fancy]
+//!
+//! The rank file is a `.tiktoken` file, e.g. from ~/.cache/bytepair after `get_encoding`.
+
 use bytepair_core::bpe::{encode_piece, Ranks};
-use fancy_regex::Regex;
+use bytepair_core::pretok::{PreTokenizer, CL100K, O200K, R50K};
 use std::time::Instant;
 
 fn main() {
@@ -14,44 +19,37 @@ fn main() {
         })
         .collect();
     let pat = match args[2].as_str() {
-        "r50k" => {
-            r"'(?:[sdmt]|ll|ve|re)| ?\p{L}++| ?\p{N}++| ?[^\s\p{L}\p{N}]++|\s++$|\s+(?!\S)|\s"
-        }
-        _ => {
-            r"'(?i:[sdmt]|ll|ve|re)|[^\r\n\p{L}\p{N}]?+\p{L}++|\p{N}{1,3}+| ?[^\s\p{L}\p{N}]++[\r\n]*+|\s++$|\s*[\r\n]|\s+(?!\S)|\s"
-        }
+        "r50k" => R50K,
+        "o200k" => O200K,
+        _ => CL100K,
     };
-    let re = Regex::new(pat).unwrap();
-    let texts: Vec<String> = args[3..]
-        .iter()
-        .map(|p| std::fs::read_to_string(p).unwrap())
-        .collect();
+    let fancy = args.get(4).is_some_and(|a| a == "--fancy");
+    let pretok = if fancy {
+        PreTokenizer::fancy(pat)
+    } else {
+        PreTokenizer::new(pat)
+    }
+    .unwrap();
+    let text = std::fs::read_to_string(&args[3]).unwrap();
+
     let t = Instant::now();
     let mut pieces: Vec<&str> = Vec::new();
-    for s in &texts {
-        for m in re.find_iter(s) {
-            pieces.push(m.unwrap().as_str());
-        }
-    }
-    let t_re = t.elapsed();
+    pretok.for_each(&text, |p| pieces.push(p)).unwrap();
+    let t_pre = t.elapsed();
+
     let t = Instant::now();
     let mut out = Vec::new();
-    let mut long = 0usize;
     for p in &pieces {
-        if p.len() > 128 {
-            long += 1;
-        }
         encode_piece(p.as_bytes(), &ranks, &mut out);
     }
     let t_bpe = t.elapsed();
-    let mb: usize = texts.iter().map(|s| s.len()).sum();
     println!(
-        "{:.1} MB, {} pieces ({} >128B), {} tokens; regex {:?}, bpe {:?}",
-        mb as f64 / 1e6,
+        "{:.1} MB, {} pieces, {} tokens; pre-tokenize ({}) {:?}, bpe {:?}",
+        text.len() as f64 / 1e6,
         pieces.len(),
-        long,
         out.len(),
-        t_re,
+        pretok.kind(),
+        t_pre,
         t_bpe
     );
 }

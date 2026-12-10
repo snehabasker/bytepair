@@ -7,10 +7,11 @@
   wheel for Python ≥ 3.10), built with maturin; `backend="python"` keeps the reference. Gate met:
   tiktoken parity (0 mismatches on 19.5 MB), Hypothesis differential tests Rust vs reference
   (encoding and training), 1.1–1.3× tiktoken single-thread. Still to do: a `cargo fuzz` target.
-- [ ] **M3: throughput.** The GIL is already released during encoding; next: multithreaded
-  `encode_ordinary_batch` and parallel pre-tokenization in training, then a faster
-  pre-tokenizer (the regex is ~75% of encode time). Gate: report scaling with threads against
-  tiktoken's `encode_batch`, with the methodology published.
+- [x] **M3: throughput.** Regular-language pre-tokenizer for the tiktoken patterns
+  (look-ahead emulated, anchored DFA search, 2.1–2.7× faster than fancy-regex), rayon batch
+  encoding with per-worker regex caches, parallel pre-tokenization in training. Single thread
+  1.7–2.7× tiktoken, 16 threads 1.7–2.2×; methodology in the README. Found and documented a
+  Unicode-version skew between regex engines (docs/unicode-versions.md).
 - [ ] **M4: Hugging Face interop.** Load/save `tokenizer.json` (ByteLevel BPE: GPT-2 byte-to-
   unicode map, merges list); parity against `tokenizers` for GPT-2 and Qwen2.5.
 - [ ] **M5: release engineering.** Wheels for Linux/macOS/Windows (cibuildwheel), PyPI trusted

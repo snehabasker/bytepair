@@ -4,8 +4,8 @@ Byte-level BPE tokenizers: **train** your own vocabulary, and **encode** with th
 vocabularies **byte-identically to [tiktoken](https://github.com/openai/tiktoken)**.
 
 Two implementations behind one API:
-- a **Rust core** (PyO3, used by default): 1.1–1.3× tiktoken's single-thread throughput, and
-  training 7× faster than the reference;
+- a **Rust core** (PyO3, used by default): 2–3× tiktoken's single-thread throughput,
+  1.7–2.2× with 16 threads, and training ~10× faster than the reference;
 - a readable **pure-Python reference** (`backend="python"`), which is the specification:
   differential tests check that the Rust core agrees with it exactly.
 
@@ -18,6 +18,8 @@ enc = get_encoding("cl100k_base")          # downloaded once, SHA-256 verified, 
 enc.encode("hello world")                  # [15339, 1917]  (same as tiktoken)
 enc.encode("<|endoftext|>")                # ValueError: disallowed special token
 enc.encode("<|endoftext|>", allowed_special="all")   # [100257]
+enc.encode_ordinary_batch(docs, num_threads=8)        # parallel, GIL released
+enc.pretokenize("hello  world")            # ['hello', ' ', ' world']
 
 res = train_bpe(texts, vocab_size=8192, special_tokens=["<|endoftext|>"])
 res.encoding.encode("...")                 # train → use, same Encoding class
@@ -40,30 +42,48 @@ bytepair encode "hello world" --encoding o200k_base
 
 Run it yourself: `BYTEPAIR_PARITY=1 pytest -m parity` and `python benchmarks/parity_corpus.py`.
 
-## Performance (one thread, Windows laptop, Python 3.10 stdlib as corpus)
+## Performance
 
-| encode 19.5 MB of Python source | bytepair (Rust) | tiktoken 0.14 | bytepair (Python reference) |
+Windows laptop (16 logical CPUs), Python 3.10 standard library as corpus (1,434 files, 19.5 MB),
+outputs checked identical to tiktoken before timing. Rounds alternate tiktoken and bytepair and
+medians are reported: absolute throughput on this laptop drifts up to 2.5× with power state, so
+**the ratio is the meaningful number** (absolute MB/s below are from one session).
+
+**Single text at a time** (`encode_ordinary`, `benchmarks/parity_corpus.py`):
+
+| | bytepair (Rust) | tiktoken 0.14 | ratio |
 |---|---|---|---|
-| r50k_base | 3.69 MB/s (**1.27×**) | 2.90 MB/s | n/a |
-| cl100k_base | 4.01 MB/s (**1.31×**) | 3.05 MB/s | 0.85 MB/s |
-| o200k_base | 5.11 MB/s (**1.12×**) | 4.66 MB/s | n/a |
+| r50k_base | 8.7 MB/s | 3.7 MB/s | **2.36×** |
+| cl100k_base | 10.9 MB/s | 4.0 MB/s | **2.72×** |
+| o200k_base | 10.9 MB/s | 6.1 MB/s | **1.73×** |
+| cl100k_base, Python reference | 0.85 MB/s | | 0.3× |
 
-The same benchmark on a GitHub Actions Linux runner (3 rounds, Python 3.12 stdlib): r50k
-15.6 vs 13.1 MB/s (**1.19×**), cl100k 16.3 vs 12.2 MB/s (**1.34×**), o200k 19.8 vs 18.8 MB/s
-(**1.05×**), again with 0 mismatched files.
+**Batches** (`encode_ordinary_batch(docs, num_threads=n)`, `benchmarks/batch.py`):
 
-| train an 8,192-token vocabulary on 10 MB | Rust | Python reference |
-|---|---|---|
-| wall time | **3.2 s** | 23.0 s |
-| result | identical merges and ranks | |
+| threads | 1 | 2 | 4 | 8 | 16 |
+|---|---|---|---|---|---|
+| cl100k bytepair | 25.2 MB/s | 46.6 | 70.0 | 93.9 | 107.7 |
+| cl100k tiktoken | 7.9 | 16.9 | 32.4 | 46.8 | 51.2 |
+| ratio | 3.15× | 2.77× | 2.16× | 2.01× | 2.19× |
+| o200k ratio | 2.09× | 1.96× | 1.58× | 1.40× | 1.66× |
 
-Method: `benchmarks/parity_corpus.py` alternates tiktoken and bytepair on the whole corpus
-for 5 rounds and reports medians and the median per-round ratio. On this laptop, absolute
-throughput drifted by up to 2.5× between runs because of power management, so only the
-interleaved ratio is meaningful. Profiling the core in pure Rust (`rust/examples/profile.rs`)
-shows where the time goes: **~75% in the pre-tokenization regex** (fancy-regex, needed for the
-patterns' look-ahead and possessive quantifiers) and ~25% in BPE merges. Faster regex
-evaluation and multithreaded batch encoding are the next steps (M3).
+**Training** an 8,192-token vocabulary on 10 MB: 0.7 s (Rust) vs 6.7 s (Python reference),
+identical merges; pre-tokenization runs in parallel, the merge loop is sequential.
+
+Where the speed comes from:
+1. **A regular pre-tokenizer.** The tiktoken patterns need a backtracking engine only for
+   possessive quantifiers (which never change the result in these patterns) and the look-ahead
+   in `\s+(?!\S)`, which can be emulated after the match by giving back the last whitespace
+   character. The rest runs on `regex-automata`'s DFA with anchored searches (every piece starts
+   where the previous one ended): **2.1–2.7× faster than fancy-regex**. Other patterns keep the
+   backtracking engine. Equivalence: 60,000 randomized cases in Rust, Hypothesis against both
+   fancy-regex and Python's `regex`, and the tiktoken parity corpus.
+2. **One regex cache per worker thread.** Sharing the regex's internal cache pool made 16
+   threads *slower* than 8 (30 vs 35 MB/s); per-worker caches give 78–108 MB/s.
+3. **BPE merges** on a flat array for short pieces, a heap for long ones.
+
+Unicode caveat: character classes come from the regex engine's Unicode version; see
+[docs/unicode-versions.md](docs/unicode-versions.md).
 
 Tokenizer efficiency on code is mostly about whitespace: on the same corpus, r50k (GPT-2 era)
 gets **2.18 bytes/token** while cl100k gets **4.04**, largely because cl100k has tokens for runs

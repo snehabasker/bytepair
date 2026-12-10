@@ -1,14 +1,15 @@
 //! `CoreBpe`: pre-tokenize with the encoding's regex, BPE each piece, split on special tokens.
 
 use crate::bpe::{encode_piece, Rank, Ranks};
-use fancy_regex::Regex as FancyRegex;
+use crate::pretok::{PreTokenizer, Scratch};
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub struct CoreBpe {
     ranks: Ranks,
     decoder: FxHashMap<Rank, Vec<u8>>,
     special: FxHashMap<String, Rank>,
-    pattern: FancyRegex,
+    pretok: PreTokenizer,
     all_special: Option<regex::Regex>,
 }
 
@@ -50,7 +51,7 @@ impl CoreBpe {
                 "mergeable_ranks lacks single byte {b}"
             )));
         }
-        let pattern = FancyRegex::new(pattern).map_err(|e| Error::Regex(e.to_string()))?;
+        let pretok = PreTokenizer::new(pattern).map_err(Error::Regex)?;
         let mut decoder: FxHashMap<Rank, Vec<u8>> =
             ranks.iter().map(|(k, v)| (*v, k.clone())).collect();
         if decoder.len() != ranks.len() {
@@ -68,17 +69,61 @@ impl CoreBpe {
             ranks,
             decoder,
             special,
-            pattern,
+            pretok,
             all_special,
         })
     }
 
     pub fn encode_ordinary_into(&self, text: &str, out: &mut Vec<Rank>) -> Result<(), Error> {
-        for m in self.pattern.find_iter(text) {
-            let m = m.map_err(|e| Error::Regex(e.to_string()))?;
-            encode_piece(m.as_str().as_bytes(), &self.ranks, out);
+        self.encode_ordinary_into_with(None, text, out)
+    }
+
+    fn encode_ordinary_into_with(
+        &self,
+        scratch: Option<&mut Scratch>,
+        text: &str,
+        out: &mut Vec<Rank>,
+    ) -> Result<(), Error> {
+        self.pretok
+            .for_each_with(scratch, text, |piece| {
+                encode_piece(piece.as_bytes(), &self.ranks, out)
+            })
+            .map_err(Error::Regex)
+    }
+
+    /// "fast" (regular-expression DFA) or "fancy" (backtracking) pre-tokenizer.
+    pub fn pretokenizer_kind(&self) -> &'static str {
+        self.pretok.kind()
+    }
+
+    /// Encode many texts on the rayon pool (`pool` = None: the global pool).
+    pub fn encode_batch(
+        &self,
+        texts: &[String],
+        allowed: Option<&FxHashSet<String>>,
+        pool: Option<&rayon::ThreadPool>,
+    ) -> Result<Vec<Vec<Rank>>, Error> {
+        let run = || {
+            texts
+                .par_iter()
+                // one regex cache per worker: no contention on the regex's shared pool
+                .map_init(
+                    || self.pretok.scratch(),
+                    |scratch, t| match allowed {
+                        Some(a) => self.encode_with_special_with(Some(scratch), t, a),
+                        None => {
+                            let mut out = Vec::with_capacity(t.len() / 3);
+                            self.encode_ordinary_into_with(Some(scratch), t, &mut out)
+                                .map(|()| out)
+                        }
+                    },
+                )
+                .collect()
+        };
+        match pool {
+            Some(p) => p.install(run),
+            None => run(),
         }
-        Ok(())
     }
 
     pub fn encode_ordinary(&self, text: &str) -> Result<Vec<Rank>, Error> {
@@ -95,6 +140,15 @@ impl CoreBpe {
         text: &str,
         allowed: &FxHashSet<String>,
     ) -> Result<Vec<Rank>, Error> {
+        self.encode_with_special_with(None, text, allowed)
+    }
+
+    fn encode_with_special_with(
+        &self,
+        mut scratch: Option<&mut Scratch>,
+        text: &str,
+        allowed: &FxHashSet<String>,
+    ) -> Result<Vec<Rank>, Error> {
         let built;
         let re = if allowed.len() == self.special.len() {
             self.all_special.as_ref()
@@ -107,17 +161,22 @@ impl CoreBpe {
             );
             built.as_ref()
         };
-        let Some(re) = re else {
-            return self.encode_ordinary(text);
-        };
         let mut out = Vec::with_capacity(text.len() / 3);
+        let Some(re) = re else {
+            self.encode_ordinary_into_with(scratch, text, &mut out)?;
+            return Ok(out);
+        };
         let mut start = 0;
         for m in re.find_iter(text) {
-            self.encode_ordinary_into(&text[start..m.start()], &mut out)?;
+            self.encode_ordinary_into_with(
+                scratch.as_deref_mut(),
+                &text[start..m.start()],
+                &mut out,
+            )?;
             out.push(self.special[m.as_str()]);
             start = m.end();
         }
-        self.encode_ordinary_into(&text[start..], &mut out)?;
+        self.encode_ordinary_into_with(scratch, &text[start..], &mut out)?;
         Ok(out)
     }
 

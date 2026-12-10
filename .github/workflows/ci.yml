@@ -77,3 +77,5 @@ jobs:
         env:
           BYTEPAIR_PARITY: "1"
       - run: uv run python benchmarks/parity_corpus.py --encodings r50k_base cl100k_base o200k_base --rounds 3
+      - run: uv run python batch.py --encoding cl100k_base --threads 1 2 4 --rounds 3
+        working-directory: benchmarks
