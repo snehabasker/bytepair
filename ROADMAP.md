@@ -6,7 +6,7 @@
 - [x] **M2: Rust core.** `bytepair-core` crate (encode + train) with PyO3 bindings (abi3, one
   wheel for Python ≥ 3.10), built with maturin; `backend="python"` keeps the reference. Gate met:
   tiktoken parity (0 mismatches on 19.5 MB), Hypothesis differential tests Rust vs reference
-  (encoding and training), 1.1–1.3× tiktoken single-thread. Still to do: a `cargo fuzz` target.
+  (encoding and training), 1.1–1.3× tiktoken single-thread. Fuzz targets added with M6.
 - [x] **M3: throughput.** Regular-language pre-tokenizer for the tiktoken patterns
   (look-ahead emulated, anchored DFA search, 2.1–2.7× faster than fancy-regex), rayon batch
   encoding with per-worker regex caches, parallel pre-tokenization in training. Single thread
@@ -21,8 +21,15 @@
   Windows; every native wheel and the sdist installed and tested in a clean environment; PyPI
   trusted publishing on `v*` tags; CONTRIBUTING and issue templates. Still to do: the first
   publish (needs the PyPI trusted publisher configured by the maintainer).
-- [ ] **M6: domain tokenizer study.** Extend a base vocabulary for semiconductor text
-  (follow-up to SiliconLM's fertility analysis) and measure fertility and downstream loss.
+- [x] **M6: domain tokenizer study.** `extend_bpe` (continue training from a base vocabulary;
+  never more tokens than the base, Rust and Python identical) and a Verilog study on
+  cl100k / o200k / Qwen2.5: +1k tokens → −4.2–4.5% tokens on held-out Verilog, +16k → −7.6–8.1%,
+  general text unaffected; the pre-tokenizer caps any extension at −11–12%
+  ([studies/verilog](studies/verilog/README.md)). Downstream model loss not measured.
+- [x] `cargo fuzz` targets, run in CI: fast vs fancy pre-tokenizer, scan vs heap merge.
+- [ ] **Next:** PyPI
+  release, near-duplicate removal in the study, a pattern study (how much a Verilog-aware
+  pre-tokenizer would gain).
 
 Upstream: fixes found during the parity/fuzz work go to `openai/tiktoken` and
 `huggingface/tokenizers` as issues and PRs.

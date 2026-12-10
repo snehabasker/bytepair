@@ -4,7 +4,7 @@
 //! Tie-break: highest count, then lexicographically smallest (left bytes, right bytes).
 //! A pair whose concatenation already exists reuses that token (ranks stay a bijection).
 
-use crate::bpe::Rank;
+use crate::bpe::{encode_piece, Rank, Ranks};
 use crate::pretok::PreTokenizer;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -62,19 +62,81 @@ struct Entry(u64, Reverse<Vec<u8>>, Reverse<Vec<u8>>, Pair);
 /// Learn merges until the vocabulary has `target` tokens (excluding special tokens) or no pair
 /// occurs `min_frequency` times.
 pub fn train(chunks: FxHashMap<Vec<u8>, u64>, target: usize, min_frequency: u64) -> TrainOutput {
-    let mut vocab: Vec<Vec<u8>> = (0..=255u8).map(|b| vec![b]).collect();
-    let mut ranks: FxHashMap<Vec<u8>, Rank> = vocab
-        .iter()
-        .enumerate()
-        .map(|(i, b)| (b.clone(), i as Rank))
-        .collect();
-
+    let vocab: Vec<Vec<u8>> = (0..=255u8).map(|b| vec![b]).collect();
     let mut words: Vec<Vec<Rank>> = Vec::with_capacity(chunks.len());
     let mut freqs: Vec<u64> = Vec::with_capacity(chunks.len());
     for (chunk, f) in chunks {
         words.push(chunk.iter().map(|&b| b as Rank).collect());
         freqs.push(f);
     }
+    let out = learn_merges(
+        vocab,
+        words,
+        freqs,
+        target.saturating_sub(256),
+        min_frequency,
+    );
+    TrainOutput {
+        vocab: out.vocab,
+        merges: out.merges,
+        stopped_because: out.stopped_because,
+    }
+}
+
+/// Continue training from a base vocabulary: each distinct chunk of `texts` starts as its base
+/// encoding; up to `n_new` tokens are added with ids `next_id..`. Port of `extend_bpe`.
+pub fn extend(
+    texts: &[String],
+    base: &Ranks,
+    pretok: &PreTokenizer,
+    next_id: usize,
+    n_new: usize,
+    min_frequency: u64,
+) -> Result<MergeOutput, String> {
+    if let Some((_, &r)) = base.iter().find(|(_, &r)| r as usize >= next_id) {
+        return Err(format!("base rank {r} >= next_id {next_id}"));
+    }
+    let counts = count_chunks(texts, pretok)?;
+    let (words, freqs): (Vec<Vec<Rank>>, Vec<u64>) = counts
+        .into_par_iter()
+        .map(|(chunk, f)| {
+            let mut w = Vec::new();
+            encode_piece(&chunk, base, &mut w);
+            (w, f)
+        })
+        .unzip();
+    let mut vocab: Vec<Vec<u8>> = vec![Vec::new(); next_id]; // gaps (special ids) stay empty
+    for (bytes, &r) in base {
+        vocab[r as usize] = bytes.clone();
+    }
+    Ok(learn_merges(vocab, words, freqs, n_new, min_frequency))
+}
+
+pub struct MergeOutput {
+    /// id -> bytes for every id (empty for ids that are not mergeable tokens)
+    pub vocab: Vec<Vec<u8>>,
+    /// the tokens added, in id order (ids start at the input vocab's length)
+    pub new_tokens: Vec<Vec<u8>>,
+    pub merges: Vec<(Vec<u8>, Vec<u8>)>,
+    pub stopped_because: String,
+}
+
+/// The merge loop shared by `train` and `extend` (port of `_learn_merges`). New tokens get ids
+/// `vocab.len()..`; a merge whose result already exists reuses that id.
+pub fn learn_merges(
+    mut vocab: Vec<Vec<u8>>,
+    mut words: Vec<Vec<Rank>>,
+    freqs: Vec<u64>,
+    n_new: usize,
+    min_frequency: u64,
+) -> MergeOutput {
+    let mut ranks: FxHashMap<Vec<u8>, Rank> = vocab
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| !b.is_empty())
+        .map(|(i, b)| (b.clone(), i as Rank))
+        .collect();
+    let first_new = vocab.len();
 
     let mut pair_counts: FxHashMap<Pair, i64> = FxHashMap::default();
     let mut where_: FxHashMap<Pair, FxHashSet<usize>> = FxHashMap::default();
@@ -102,7 +164,7 @@ pub fn train(chunks: FxHashMap<Vec<u8>, u64>, target: usize, min_frequency: u64)
 
     let mut merges = Vec::new();
     let mut stopped = String::from("vocab_size reached");
-    while vocab.len() < target {
+    while vocab.len() - first_new < n_new {
         let mut best: Option<(Pair, u64)> = None;
         while let Some(Entry(c, _, _, pair)) = heap.pop() {
             if pair_counts.get(&pair).copied().unwrap_or(0) == c as i64 {
@@ -179,7 +241,8 @@ pub fn train(chunks: FxHashMap<Vec<u8>, u64>, target: usize, min_frequency: u64)
             }
         }
     }
-    TrainOutput {
+    MergeOutput {
+        new_tokens: vocab[first_new..].to_vec(),
         vocab,
         merges,
         stopped_because: stopped,

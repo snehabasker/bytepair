@@ -3,7 +3,7 @@
 use crate::bpe::{Rank, Ranks};
 use crate::encoder::{CoreBpe, Error};
 use crate::pretok::PreTokenizer;
-use crate::train::{count_chunks, train as train_impl};
+use crate::train::{count_chunks, extend as extend_impl, train as train_impl};
 use pyo3::exceptions::{PyKeyError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
@@ -159,11 +159,52 @@ fn train<'py>(
     Ok((vocab, merges, out.stopped_because))
 }
 
+/// Continue training from `base_ranks`. Returns (new tokens in id order from `next_id`,
+/// merges, stop reason).
+#[pyfunction]
+#[pyo3(signature = (texts, base_ranks, pattern, next_id, n_new, min_frequency, num_threads=None))]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn extend<'py>(
+    py: Python<'py>,
+    texts: Vec<String>,
+    base_ranks: HashMap<Vec<u8>, Rank>,
+    pattern: &str,
+    next_id: usize,
+    n_new: usize,
+    min_frequency: u64,
+    num_threads: Option<usize>,
+) -> PyResult<(
+    Vec<Bound<'py, PyBytes>>,
+    Vec<(Bound<'py, PyBytes>, Bound<'py, PyBytes>)>,
+    String,
+)> {
+    let pretok = PreTokenizer::new(pattern).map_err(value_err)?;
+    let base: Ranks = base_ranks.into_iter().collect();
+    let pool = pool(num_threads)?;
+    let out = py
+        .detach(|| {
+            let run = || extend_impl(&texts, &base, &pretok, next_id, n_new, min_frequency);
+            match &pool {
+                Some(p) => p.install(run),
+                None => run(),
+            }
+        })
+        .map_err(value_err)?;
+    let new = out.new_tokens.iter().map(|b| PyBytes::new(py, b)).collect();
+    let merges = out
+        .merges
+        .iter()
+        .map(|(a, b)| (PyBytes::new(py, a), PyBytes::new(py, b)))
+        .collect();
+    Ok((new, merges, out.stopped_because))
+}
+
 #[pymodule]
 #[pyo3(name = "_core")]
 fn core_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyCoreBpe>()?;
     m.add_function(wrap_pyfunction!(train, m)?)?;
     m.add_function(wrap_pyfunction!(pretokenize, m)?)?;
+    m.add_function(wrap_pyfunction!(extend, m)?)?;
     Ok(())
 }

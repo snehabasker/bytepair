@@ -24,6 +24,28 @@ jobs:
       - run: cargo clippy --all-targets --features python -- -D warnings
       - run: cargo test
 
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/fuzz
+      - run: cargo install cargo-fuzz --locked
+      - name: fast vs fancy pre-tokenizer (60 s)
+        run: cargo fuzz run pretokenizer -- -max_total_time=60
+        working-directory: rust
+      - name: scan vs heap merge (60 s)
+        run: cargo fuzz run merge -- -max_total_time=60
+        working-directory: rust
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: rust/fuzz/artifacts
+
   test:
     strategy:
       fail-fast: false
