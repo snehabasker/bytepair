@@ -48,6 +48,10 @@ Run it yourself: `BYTEPAIR_PARITY=1 pytest -m parity` and `python benchmarks/par
 | cl100k_base | 4.01 MB/s (**1.31×**) | 3.05 MB/s | 0.85 MB/s |
 | o200k_base | 5.11 MB/s (**1.12×**) | 4.66 MB/s | n/a |
 
+The same benchmark on a GitHub Actions Linux runner (3 rounds, Python 3.12 stdlib): r50k
+15.6 vs 13.1 MB/s (**1.19×**), cl100k 16.3 vs 12.2 MB/s (**1.34×**), o200k 19.8 vs 18.8 MB/s
+(**1.05×**), again with 0 mismatched files.
+
 | train an 8,192-token vocabulary on 10 MB | Rust | Python reference |
 |---|---|---|
 | wall time | **3.2 s** | 23.0 s |
