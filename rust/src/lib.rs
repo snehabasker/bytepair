@@ -5,6 +5,7 @@
 
 pub mod bpe;
 pub mod encoder;
+pub mod pretok;
 pub mod train;
 
 #[cfg(feature = "python")]
