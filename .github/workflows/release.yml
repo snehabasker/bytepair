@@ -1,0 +1,145 @@
+name: Release
+
+# Builds wheels for every platform, installs and tests each one, then publishes to PyPI with
+# trusted publishing (no API token) when a tag v* is pushed. Run it by hand
+# (workflow_dispatch) to build and test the wheels without publishing.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: tag, pyproject and Cargo versions agree
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          py=$(grep -m1 '^version' pyproject.toml | cut -d'"' -f2)
+          rs=$(grep -m1 '^version' rust/Cargo.toml | cut -d'"' -f2)
+          echo "tag=$tag pyproject=$py cargo=$rs"
+          test "$tag" = "$py" && test "$tag" = "$rs"
+
+  wheels:
+    needs: check-version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64, manylinux: auto }
+          - { os: ubuntu-latest, target: aarch64, manylinux: auto }
+          - { os: macos-latest, target: x86_64 }
+          - { os: macos-latest, target: aarch64 }
+          - { os: windows-latest, target: x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          manylinux: ${{ matrix.manylinux }}
+          args: --release --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-${{ matrix.os }}-${{ matrix.target }}
+          path: dist
+
+  sdist:
+    needs: check-version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdist
+          path: dist
+
+  # Install each native wheel into a clean environment (no source tree, no Rust) and run the
+  # test suite against it. aarch64 Linux wheels are built but cannot run on x86 runners.
+  test-wheels:
+    needs: wheels
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, artifact: wheel-ubuntu-latest-x86_64, python: "3.10" }
+          - { os: ubuntu-latest, artifact: wheel-ubuntu-latest-x86_64, python: "3.13" }
+          - { os: macos-latest, artifact: wheel-macos-latest-aarch64, python: "3.13" }
+          - { os: windows-latest, artifact: wheel-windows-latest-x64, python: "3.10" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist
+      - name: install wheel and test dependencies
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install dist/*.whl pytest hypothesis tiktoken tokenizers
+      - name: run the tests against the installed wheel
+        shell: bash
+        run: |
+          mkdir ../wheeltest && cp -r tests ../wheeltest/ && cd ../wheeltest
+          python -c "import bytepair; assert bytepair.BACKEND == 'rust'; print(bytepair.__version__)"
+          python -m pytest -q tests -p no:cacheprovider
+
+  test-sdist:
+    needs: sdist
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdist
+          path: dist
+      - name: build from the sdist and test
+        run: |
+          python -m pip install dist/*.tar.gz pytest hypothesis tiktoken tokenizers
+          mkdir ../sdisttest && cp -r tests ../sdisttest/ && cd ../sdisttest
+          python -c "import bytepair; assert bytepair.BACKEND == 'rust'"
+          python -m pytest -q tests -p no:cacheprovider
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test-wheels, test-sdist]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/bytepair
+    permissions:
+      id-token: write  # trusted publishing
+      contents: write  # GitHub release
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: ls -l dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+      - name: GitHub release with the wheels attached
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "See CHANGELOG.md"

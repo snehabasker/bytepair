@@ -4,19 +4,32 @@ build-backend = "maturin"
 
 [project]
 name = "bytepair"
-version = "0.1.0.dev0"
-description = "Byte-level BPE tokenizers: training, and encoding byte-identical to tiktoken"
+version = "0.1.0"
+description = "Fast byte-level BPE tokenizers: training, tiktoken-identical encoding, Hugging Face interop"
 readme = "README.md"
 license = "MIT"
+authors = [{ name = "Sneha Basker" }]
 requires-python = ">=3.10"
 dependencies = ["regex>=2023.0"]
-keywords = ["tokenizer", "bpe", "tiktoken", "nlp", "llm"]
+keywords = ["tokenizer", "bpe", "byte-pair-encoding", "tiktoken", "huggingface", "nlp", "llm"]
 classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Rust",
     "Topic :: Text Processing :: Linguistic",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Typing :: Typed",
 ]
+
+[project.urls]
+Homepage = "https://github.com/snehabasker/bytepair"
+Repository = "https://github.com/snehabasker/bytepair"
+Issues = "https://github.com/snehabasker/bytepair/issues"
+Changelog = "https://github.com/snehabasker/bytepair/blob/main/CHANGELOG.md"
 
 [project.scripts]
 bytepair = "bytepair.cli:main"
@@ -36,6 +49,7 @@ python-source = "src"
 module-name = "bytepair._core"
 manifest-path = "rust/Cargo.toml"
 features = ["python"]
+include = [{ path = "LICENSE", format = "sdist" }]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -8,7 +8,12 @@ from .io import dump_tiktoken_bpe, load_tiktoken_bpe
 from .registry import get_encoding, list_encoding_names
 from .train import TrainResult, train_bpe
 
-__version__ = "0.1.0.dev0"
+try:
+    from importlib.metadata import PackageNotFoundError, version
+
+    __version__ = version("bytepair")
+except PackageNotFoundError:  # running from a source tree without installing
+    __version__ = "0.0.0+unknown"
 
 __all__ = [
     "BACKEND",

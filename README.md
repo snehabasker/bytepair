@@ -13,6 +13,18 @@ Two implementations behind one API:
 
 See [ROADMAP.md](ROADMAP.md) for what's next.
 
+## Install
+
+```
+pip install bytepair
+```
+
+Wheels for Linux (x86_64, aarch64), macOS (x86_64, arm64) and Windows, one per platform for
+every Python ≥ 3.10 (abi3). Until the first PyPI release, install from source with a Rust
+toolchain: `pip install git+https://github.com/snehabasker/bytepair`.
+
+## Use
+
 ```python
 from bytepair import get_encoding, train_bpe
 
