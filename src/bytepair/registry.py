@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from functools import cache
 
 from . import patterns
+from ._backend import Backend
 from .encoding import Encoding
 from .io import fetch, parse_tiktoken_bpe
 
@@ -56,8 +57,13 @@ def list_encoding_names() -> list[str]:
     return sorted(SPECS)
 
 
+def get_encoding(name: str, backend: Backend | None = None) -> Encoding:
+    """Load a published encoding (downloaded once, SHA-256 verified, then cached on disk)."""
+    return _get_encoding(name, backend)
+
+
 @cache
-def get_encoding(name: str) -> Encoding:
+def _get_encoding(name: str, backend: Backend | None) -> Encoding:
     """Load a published encoding (downloaded once, SHA-256 verified, then cached on disk)."""
     try:
         spec = SPECS[name]
@@ -70,4 +76,5 @@ def get_encoding(name: str) -> Encoding:
         mergeable_ranks=ranks,
         special_tokens=spec.special_tokens,
         explicit_n_vocab=spec.explicit_n_vocab,
+        backend=backend,
     )

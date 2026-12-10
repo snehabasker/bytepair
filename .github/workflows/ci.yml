@@ -6,6 +6,24 @@ on:
   pull_request:
 
 jobs:
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --features python -- -D warnings
+      - run: cargo test
+
   test:
     strategy:
       fail-fast: false
@@ -18,20 +36,35 @@ jobs:
           - os: macos-latest
             python: "3.13"
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: ${{ matrix.python }}
       - run: uv sync --group dev
+      - run: uv run python -c "import bytepair; assert bytepair.BACKEND == 'rust', bytepair.BACKEND"
       - run: uv run ruff check .
-      - run: uv run pytest -q
+      - name: tests (Rust core, incl. Rust-vs-reference differential tests)
+        run: uv run pytest -q
+      - name: tests (pure-Python reference)
+        run: uv run pytest -q
+        env:
+          BYTEPAIR_PURE: "1"
 
   parity:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.12"
@@ -43,4 +76,4 @@ jobs:
       - run: uv run pytest -q -m parity
         env:
           BYTEPAIR_PARITY: "1"
-      - run: uv run python benchmarks/parity_corpus.py --encodings r50k_base cl100k_base o200k_base
+      - run: uv run python benchmarks/parity_corpus.py --encodings r50k_base cl100k_base o200k_base --rounds 3

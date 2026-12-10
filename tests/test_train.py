@@ -82,5 +82,6 @@ def test_too_small_vocab_rejected(size, specials):
 
 def test_progress_callback_called():
     seen = []
-    train_bpe(["aaaa bbbb"] * 3, 258, progress=lambda n, tok, c: seen.append((n, tok, c)))
+    train_bpe(["aaaa bbbb"] * 3, 258, progress=lambda n, tok, c: seen.append((n, tok, c)),
+              backend="python")
     assert [n for n, _, _ in seen] == [257, 258]

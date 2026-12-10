@@ -3,9 +3,13 @@
 Byte-level BPE tokenizers: **train** your own vocabulary, and **encode** with the published OpenAI
 vocabularies **byte-identically to [tiktoken](https://github.com/openai/tiktoken)**.
 
-This is the readable reference implementation (pure Python). A Rust core with PyO3 bindings is
-next (see [ROADMAP.md](ROADMAP.md)); it has to pass the same parity suite, so this code is the
-specification it is tested against.
+Two implementations behind one API:
+- a **Rust core** (PyO3, used by default): 1.1–1.3× tiktoken's single-thread throughput, and
+  training 7× faster than the reference;
+- a readable **pure-Python reference** (`backend="python"`), which is the specification:
+  differential tests check that the Rust core agrees with it exactly.
+
+See [ROADMAP.md](ROADMAP.md) for what's next.
 
 ```python
 from bytepair import get_encoding, train_bpe
@@ -31,38 +35,56 @@ bytepair encode "hello world" --encoding o200k_base
 | vocabularies, special tokens, `n_vocab` for r50k / p50k / cl100k / o200k | identical |
 | 18 edge cases × 4 encodings × 3 special-token modes (10k spaces, emoji ZWJ sequences, combining marks, RTL scripts, CJK, `\r\n`, lone surrogates, …) | identical |
 | 300 random Unicode strings per encoding (Hypothesis) | identical |
-| Python 3.11 standard library, 1,304 files, 20.6 MB, 5.0M cl100k tokens | **0 mismatched files** (r50k, cl100k, o200k) |
+| Python standard library, 1,434 files, 19.5 MB, 4.8M cl100k tokens | **0 mismatched files** (r50k, cl100k, o200k; Rust and Python backends) |
+| Rust core vs Python reference: random vocabularies × random text × 3 patterns, special-token modes, training on random corpora (Hypothesis) | identical |
 
 Run it yourself: `BYTEPAIR_PARITY=1 pytest -m parity` and `python benchmarks/parity_corpus.py`.
 
-## Performance (pure Python, one thread, Windows laptop)
+## Performance (one thread, Windows laptop, Python 3.10 stdlib as corpus)
 
-| | bytepair | tiktoken 0.14 (Rust) |
+| encode 19.5 MB of Python source | bytepair (Rust) | tiktoken 0.14 | bytepair (Python reference) |
+|---|---|---|---|
+| r50k_base | 3.69 MB/s (**1.27×**) | 2.90 MB/s | n/a |
+| cl100k_base | 4.01 MB/s (**1.31×**) | 3.05 MB/s | 0.85 MB/s |
+| o200k_base | 5.11 MB/s (**1.12×**) | 4.66 MB/s | n/a |
+
+The same benchmark on a GitHub Actions Linux runner (3 rounds, Python 3.12 stdlib): r50k
+15.6 vs 13.1 MB/s (**1.19×**), cl100k 16.3 vs 12.2 MB/s (**1.34×**), o200k 19.8 vs 18.8 MB/s
+(**1.05×**), again with 0 mismatched files.
+
+| train an 8,192-token vocabulary on 10 MB | Rust | Python reference |
 |---|---|---|
-| encode cl100k, 20.6 MB of Python source | 0.72 MB/s | 2.23 MB/s |
-| encode o200k | 0.69 MB/s | 3.77 MB/s |
-| train 8,192-token vocab on 10.5 MB (56k unique chunks) | 30 s (15 s of it regex pre-tokenization) | n/a |
+| wall time | **3.2 s** | 23.0 s |
+| result | identical merges and ranks | |
 
-Tokenizer efficiency on code is mostly about whitespace: on the same 20.6 MB, r50k (GPT-2 era)
-gets **2.24 bytes/token** while cl100k gets **4.13**, largely because cl100k has tokens for runs
-of indentation. A vocabulary trained on 10 MB of the stdlib with only 8k tokens reaches 3.41
-bytes/token on the next 19.5 MB.
+Method: `benchmarks/parity_corpus.py` alternates tiktoken and bytepair on the whole corpus
+for 5 rounds and reports medians and the median per-round ratio. On this laptop, absolute
+throughput drifted by up to 2.5× between runs because of power management, so only the
+interleaved ratio is meaningful. Profiling the core in pure Rust (`rust/examples/profile.rs`)
+shows where the time goes: **~75% in the pre-tokenization regex** (fancy-regex, needed for the
+patterns' look-ahead and possessive quantifiers) and ~25% in BPE merges. Faster regex
+evaluation and multithreaded batch encoding are the next steps (M3).
+
+Tokenizer efficiency on code is mostly about whitespace: on the same corpus, r50k (GPT-2 era)
+gets **2.18 bytes/token** while cl100k gets **4.04**, largely because cl100k has tokens for runs
+of indentation.
 
 ## How it works
 
 **Pre-tokenization.** A regex (copied verbatim from tiktoken) splits text into chunks; merges
 never cross chunk boundaries. It decides what *can* be a token: a leading space attaches to the
 next word, digits group in 1–3, contractions split off. It uses possessive quantifiers (`++`),
-hence the `regex` module.
+hence the `regex` module in Python and `fancy-regex` in Rust.
 
-**Encoding** ([core.py](src/bytepair/core.py)). Within a chunk, start from bytes and repeatedly
+**Encoding** ([core.py](src/bytepair/core.py), [bpe.rs](rust/src/bpe.rs)). Within a chunk, start from bytes and repeatedly
 merge the adjacent pair whose concatenation has the lowest rank, leftmost on ties. The naive loop
 rescans every pair after each merge: O(n²), which is pathological on a 10k-space chunk. Here pairs
 sit in a min-heap keyed by `(rank, position)` over a linked list of parts, with lazy invalidation
-of stale entries, so a chunk costs O(n log n). A Hypothesis test checks the heap version against
-the naive rule on random vocabularies.
+of stale entries, so a chunk costs O(n log n). The Rust core uses a flat scan (tiktoken's
+approach: no allocation, cache-friendly) for chunks up to 128 bytes and the heap beyond that;
+randomized tests check both against the naive rule.
 
-**Training** ([train.py](src/bytepair/train.py)). Count *unique* chunks once; then repeatedly
+**Training** ([train.py](src/bytepair/train.py), [train.rs](rust/src/train.rs)). Count *unique* chunks once; then repeatedly
 merge the most frequent pair. Each merge only touches the chunks containing that pair (inverted
 index `pair → chunks`, max-heap of counts with lazy deletion), so training doesn't rescan the
 corpus. Deliberate choices, each pinned by a test:
@@ -78,10 +100,15 @@ or as plain text via `disallowed_special=()`.
 
 ## Development
 
+Needs a Rust toolchain (`rustup`); `uv sync` builds the extension with maturin.
+
 ```
-uv sync --group dev
-uv run pytest                                  # unit tests, offline
-BYTEPAIR_PARITY=1 uv run pytest -m parity     # tiktoken parity (downloads ~10 MB once)
+uv sync --group dev                            # builds bytepair._core
+uv run maturin develop --release               # rebuild after editing rust/ (optimized)
+uv run pytest                                  # Rust core + differential tests, offline
+BYTEPAIR_PURE=1 uv run pytest                  # same suite on the Python reference
+BYTEPAIR_PARITY=1 uv run pytest -m parity      # tiktoken parity (downloads ~10 MB once)
+cd rust && cargo test && cargo clippy --all-targets --features python
 uv run ruff check .
 ```
 
