@@ -1,0 +1,29 @@
+[package]
+name = "bytepair-core-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+bytepair-core = { path = ".." }
+
+[[bin]]
+name = "pretokenizer"
+path = "fuzz_targets/pretokenizer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "merge"
+path = "fuzz_targets/merge.rs"
+test = false
+doc = false
+bench = false
+
+# keep the fuzz crate out of the parent's (non-existent) workspace
+[workspace]

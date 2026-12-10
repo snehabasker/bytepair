@@ -26,3 +26,12 @@ def train(
     min_frequency: int,
     num_threads: int | None = None,
 ) -> tuple[list[bytes], list[tuple[bytes, bytes]], str]: ...
+def extend(
+    texts: list[str],
+    base_ranks: dict[bytes, int],
+    pattern: str,
+    next_id: int,
+    n_new: int,
+    min_frequency: int,
+    num_threads: int | None = None,
+) -> tuple[list[bytes], list[tuple[bytes, bytes]], str]: ...
