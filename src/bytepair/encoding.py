@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import unicodedata
 from collections.abc import Collection, Mapping, Sequence
 from typing import Literal
 
@@ -25,8 +26,13 @@ class Encoding:
         special_tokens: Mapping[str, int] | None = None,
         explicit_n_vocab: int | None = None,
         backend: Backend | None = None,
+        normalizer: Literal["NFC", "NFKC"] | None = None,
     ) -> None:
-        """`backend`: "rust" (default when built), or "python" for the reference code."""
+        """`backend`: "rust" (default when built), or "python" for the reference code.
+        `normalizer`: Unicode normalization applied to input text first (e.g. Qwen2 uses NFC)."""
+        if normalizer not in (None, "NFC", "NFKC"):
+            raise ValueError(f"unsupported normalizer {normalizer!r}")
+        self.normalizer = normalizer
         special_tokens = dict(special_tokens or {})
         missing = [b for b in range(256) if bytes([b]) not in mergeable_ranks]
         if missing:
@@ -74,6 +80,7 @@ class Encoding:
 
     def encode_ordinary(self, text: str) -> list[int]:
         """Encode, treating special-token strings as ordinary text."""
+        text = self._normalize(text)
         if self._core is not None:
             try:
                 return self._core.encode_ordinary(text)
@@ -94,7 +101,7 @@ class Encoding:
     ) -> list[int]:
         """Encode; special tokens in `allowed_special` become their id, any other special
         token in `disallowed_special` raises (it usually means untrusted text is being fed in)."""
-        text = _fix_surrogates(text)
+        text = self._normalize(_fix_surrogates(text))
         allowed, disallowed = self._special_sets(allowed_special, disallowed_special)
         self._check_disallowed(text, disallowed)
         if not allowed:
@@ -118,7 +125,7 @@ class Encoding:
         (`num_threads=None`: one thread per core)."""
         if self._core is None:
             return [self.encode_ordinary(t) for t in texts]
-        return self._core_batch(list(texts), None, num_threads)
+        return self._core_batch([self._normalize(t) for t in texts], None, num_threads)
 
     def encode_batch(
         self,
@@ -133,7 +140,7 @@ class Encoding:
             return [self.encode(t, allowed_special=allowed_special,
                                 disallowed_special=disallowed_special) for t in texts]
         allowed, disallowed = self._special_sets(allowed_special, disallowed_special)
-        texts = list(texts)
+        texts = [self._normalize(t) for t in texts]
         for t in texts:
             self._check_disallowed(t, disallowed)
         return self._core_batch(texts, allowed or None, num_threads)
@@ -147,10 +154,15 @@ class Encoding:
 
     def pretokenize(self, text: str) -> list[str]:
         """The pieces BPE runs on (merges never cross piece boundaries)."""
-        text = _fix_surrogates(text)
+        text = self._normalize(_fix_surrogates(text))
         if self._core is not None:
             return _backend.core().pretokenize(self.pat_str, text)
         return self._pat.findall(text)
+
+    def _normalize(self, text: str) -> str:
+        if self.normalizer is None or unicodedata.is_normalized(self.normalizer, text):
+            return text
+        return unicodedata.normalize(self.normalizer, text)
 
     def _special_sets(
         self, allowed_special: AllowedSpecial, disallowed_special: AllowedSpecial

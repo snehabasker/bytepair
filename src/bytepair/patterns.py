@@ -28,4 +28,10 @@ O200K = "|".join(
     ]
 )
 
-BY_NAME = {"r50k": R50K, "cl100k": CL100K, "o200k": O200K}
+# Qwen2 / Qwen2.5 (from their tokenizer.json): cl100k-like, but single digits, no possessives.
+QWEN2 = (
+    r"""(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*"""
+    r"""|\s*[\r\n]+|\s+(?!\S)|\s+"""
+)
+
+BY_NAME = {"r50k": R50K, "cl100k": CL100K, "o200k": O200K, "qwen2": QWEN2}

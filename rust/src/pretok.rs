@@ -37,9 +37,12 @@ pub const O200K: &str = concat!(
     r"\s+",
 );
 
+/// Qwen2 / Qwen2.5 (`tokenizer.json`): like cl100k, but single digits and no possessives.
+pub const QWEN2: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+
 /// (pattern, regular equivalent, whether an earlier alternative already takes whitespace runs
 /// containing a newline)
-const FAST: [(&str, &str, bool); 3] = [
+const FAST: [(&str, &str, bool); 4] = [
     (
         R50K,
         r"'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+",
@@ -65,6 +68,11 @@ const FAST: [(&str, &str, bool); 3] = [
             "|",
             r"\s+",
         ),
+        true,
+    ),
+    (
+        QWEN2,
+        r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+",
         true,
     ),
 ];
@@ -209,7 +217,7 @@ mod tests {
             seed ^= seed << 17;
             seed % m
         };
-        for pat in [R50K, CL100K, O200K] {
+        for pat in [R50K, CL100K, O200K, QWEN2] {
             let fast = PreTokenizer::new(pat).unwrap();
             let fancy = PreTokenizer::fancy(pat).unwrap();
             assert_eq!(fast.kind(), "fast");

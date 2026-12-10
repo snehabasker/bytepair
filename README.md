@@ -1,7 +1,9 @@
 # bytepair
 
 Byte-level BPE tokenizers: **train** your own vocabulary, and **encode** with the published OpenAI
-vocabularies **byte-identically to [tiktoken](https://github.com/openai/tiktoken)**.
+vocabularies **byte-identically to [tiktoken](https://github.com/openai/tiktoken)**, or with
+Hugging Face byte-level BPE tokenizers (GPT-2, Qwen2.5) **identically to
+[`tokenizers`](https://github.com/huggingface/tokenizers)**.
 
 Two implementations behind one API:
 - a **Rust core** (PyO3, used by default): 2–3× tiktoken's single-thread throughput,
@@ -23,6 +25,12 @@ enc.pretokenize("hello  world")            # ['hello', ' ', ' world']
 
 res = train_bpe(texts, vocab_size=8192, special_tokens=["<|endoftext|>"])
 res.encoding.encode("...")                 # train → use, same Encoding class
+
+from bytepair import from_hf, save_hf
+from bytepair.hf import fetch_hf_tokenizer
+qwen = from_hf(fetch_hf_tokenizer("Qwen/Qwen2.5-0.5B"))   # tokenizer.json → Encoding
+qwen.encode("<|im_start|>hi", allowed_special="all")     # == HF encode(..., add_special_tokens=False)
+save_hf(res.encoding, "tokenizer.json")    # your vocabulary, usable by HF tokenizers / transformers
 ```
 
 ```
@@ -42,6 +50,36 @@ bytepair encode "hello world" --encoding o200k_base
 
 Run it yourself: `BYTEPAIR_PARITY=1 pytest -m parity` and `python benchmarks/parity_corpus.py`.
 
+## Hugging Face interop
+
+`from_hf` loads byte-level BPE `tokenizer.json` files; `to_hf` / `save_hf` export any
+`Encoding`. Checked against the `tokenizers` library (0.23):
+
+| check | result |
+|---|---|
+| GPT-2 and Qwen2.5 `tokenizer.json`: Python 3.10 stdlib, 1,434 files, 19.5 MB | **0 mismatched files** |
+| same, edge cases + 300 random Unicode strings each (Hypothesis) | identical |
+| vocabularies trained with r50k / cl100k / o200k patterns, exported, encoded by `tokenizers` (Hypothesis) | identical ids, identical decode |
+| export → import round trip | same ranks, specials, pattern |
+
+What the mapping has to get right:
+- **Two BPE algorithms.** tiktoken merges the pair whose *concatenation* has the lowest rank and
+  takes a whole piece if it is in the vocabulary; HF merges by *merge-list* priority. `from_hf`
+  accepts a file only if merge order matches id order (it raises otherwise). Exports list one
+  merge per token (its split under lower-ranked tokens) and set `ignore_merges`, HF's
+  equivalent of the whole-piece lookup.
+- **Possessive quantifiers.** HF compiles the split regex with Oniguruma, whose default syntax
+  reads `\p{N}{1,3}+` as *one or more repetitions of 1–3 digits*, not as possessive. Exports use
+  the possessive-free form, which matches identically for these patterns (see
+  [pretok.rs](rust/src/pretok.rs)).
+- **Added tokens** are always split out by HF; here they become special tokens, so HF's
+  `encode(text, add_special_tokens=False)` is `encode(text, allowed_special="all")`.
+- **Normalizers**: NFC / NFKC (Qwen2 uses NFC) via `Encoding(normalizer=...)`.
+
+Speed against `tokenizers` on the same corpus (`benchmarks/hf_compare.py`): batch 6.1× (GPT-2)
+and 8.9× (Qwen2.5); one text at a time 11–14×. Not like-for-like: `tokenizers` builds full
+`Encoding` objects (offsets, masks), bytepair returns ids.
+
 ## Performance
 
 Windows laptop (16 logical CPUs), Python 3.10 standard library as corpus (1,434 files, 19.5 MB),
@@ -57,6 +95,9 @@ medians are reported: absolute throughput on this laptop drifts up to 2.5× with
 | cl100k_base | 10.9 MB/s | 4.0 MB/s | **2.72×** |
 | o200k_base | 10.9 MB/s | 6.1 MB/s | **1.73×** |
 | cl100k_base, Python reference | 0.85 MB/s | | 0.3× |
+
+On a GitHub Actions Linux runner (3 rounds): 1.99× / 2.38× / 1.62× single text, 2.6–3.1× batch
+(1–4 threads), again with 0 mismatched files.
 
 **Batches** (`encode_ordinary_batch(docs, num_threads=n)`, `benchmarks/batch.py`):
 
