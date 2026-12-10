@@ -45,6 +45,20 @@ qwen.encode("<|im_start|>hi", allowed_special="all")     # == HF encode(..., add
 save_hf(res.encoding, "tokenizer.json")    # your vocabulary, usable by HF tokenizers / transformers
 ```
 
+## Extending a vocabulary for a domain
+
+`extend_bpe(base, texts, n_new)` adds `n_new` merges learned on domain text to an existing
+vocabulary. Base token ids don't change, and the result never produces more tokens than the
+base on any text. On Verilog, adding 1k tokens to cl100k cuts held-out token counts by 4.5%
+(16k tokens: 8.1%) with no loss on other text. The pre-tokenizer caps the possible gain at
+12.3%. Full study: [studies/verilog](studies/verilog/README.md).
+
+```python
+from bytepair import extend_bpe, get_encoding
+res = extend_bpe(get_encoding("cl100k_base"), verilog_files, 4000)
+res.encoding.encode("always @(posedge clk)")
+```
+
 ```
 bytepair train corpus/*.txt --vocab-size 8192 --special "<|endoftext|>" --out my.tiktoken
 bytepair encode "hello world" --encoding o200k_base

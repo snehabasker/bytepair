@@ -25,6 +25,8 @@ First release.
 - Hugging Face interop: `from_hf`, `to_hf`, `save_hf`, `fetch_hf_tokenizer` for byte-level BPE
   `tokenizer.json` (GPT-2, Qwen2.5); `Encoding(normalizer="NFC" | "NFKC")`.
 - `.tiktoken` file I/O and a `bytepair train | encode | decode` CLI.
+- `extend_bpe`: continue training from an existing vocabulary on domain text (base ids kept;
+  never more tokens than the base).
 
 [Unreleased]: https://github.com/snehabasker/bytepair/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/snehabasker/bytepair/releases/tag/v0.1.0

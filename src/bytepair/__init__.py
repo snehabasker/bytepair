@@ -6,7 +6,7 @@ from .encoding import Encoding
 from .hf import from_hf, save_hf, to_hf
 from .io import dump_tiktoken_bpe, load_tiktoken_bpe
 from .registry import get_encoding, list_encoding_names
-from .train import TrainResult, train_bpe
+from .train import TrainResult, extend_bpe, train_bpe
 
 try:
     from importlib.metadata import PackageNotFoundError, version
@@ -22,6 +22,7 @@ __all__ = [
     "byte_pair_encode",
     "byte_pair_merge",
     "dump_tiktoken_bpe",
+    "extend_bpe",
     "from_hf",
     "get_encoding",
     "list_encoding_names",

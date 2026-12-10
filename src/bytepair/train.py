@@ -31,6 +31,7 @@ import regex
 
 from . import _backend, patterns
 from ._backend import Backend
+from .core import byte_pair_encode
 from .encoding import Encoding
 
 Pair = tuple[int, int]
@@ -103,12 +104,35 @@ def _train_from_counts(
     name: str,
     progress: Callable[[int, bytes, int], None] | None,
 ) -> TrainResult:
-    vocab: list[bytes] = [bytes([b]) for b in range(256)]  # id -> bytes
-    ranks: dict[bytes, int] = {b: i for i, b in enumerate(vocab)}
-    target = vocab_size - len(special_tokens)
+    id_bytes = {b: bytes([b]) for b in range(256)}
+    ranks = {t: i for i, t in id_bytes.items()}
+    words = [list(chunk) for chunk in chunk_counts]
+    merges, stopped, new = _learn_merges(
+        id_bytes, ranks, 256, words, list(chunk_counts.values()),
+        vocab_size - len(special_tokens) - 256, min_frequency, progress,
+    )
+    n = 256 + len(new)
+    specials = {tok: n + i for i, tok in enumerate(special_tokens)}
+    enc = Encoding(name, pat_str=pat_str, mergeable_ranks=ranks, special_tokens=specials,
+                   backend="python")
+    return TrainResult(enc, merges, stopped)
 
-    words: list[list[int]] = [list(chunk) for chunk in chunk_counts]
-    freqs: list[int] = list(chunk_counts.values())
+
+def _learn_merges(
+    id_bytes: dict[int, bytes],
+    ranks: dict[bytes, int],
+    next_id: int,
+    words: list[list[int]],
+    freqs: list[int],
+    n_new: int,
+    min_frequency: int,
+    progress: Callable[[int, bytes, int], None] | None = None,
+) -> tuple[list[tuple[bytes, bytes]], str, list[bytes]]:
+    """The merge loop, shared by training from bytes and extending a vocabulary.
+
+    `words` are token-id sequences (one per distinct chunk) with their `freqs`. Adds up to
+    `n_new` tokens with ids `next_id, next_id + 1, ...`, updating `id_bytes` and `ranks` in
+    place. Returns (merges, stop reason, new tokens in id order)."""
     pair_counts: dict[Pair, int] = defaultdict(int)
     where: dict[Pair, set[int]] = defaultdict(set)
     for wi, w in enumerate(words):
@@ -121,14 +145,15 @@ def _train_from_counts(
     def push(pair: Pair) -> None:
         c = pair_counts.get(pair, 0)
         if c > 0:
-            heapq.heappush(heap, (-c, vocab[pair[0]], vocab[pair[1]], pair))
+            heapq.heappush(heap, (-c, id_bytes[pair[0]], id_bytes[pair[1]], pair))
 
     for pair in pair_counts:
         push(pair)
 
     merges: list[tuple[bytes, bytes]] = []
+    new_tokens: list[bytes] = []
     stopped = "vocab_size reached"
-    while len(vocab) < target:
+    while len(new_tokens) < n_new:
         best: Pair | None = None
         while heap:
             neg, _, _, pair = heapq.heappop(heap)
@@ -144,15 +169,17 @@ def _train_from_counts(
             break
 
         a, b = best
-        merged = vocab[a] + vocab[b]
+        merged = id_bytes[a] + id_bytes[b]
         new_id = ranks.get(merged)
         if new_id is None:
-            new_id = len(vocab)
-            vocab.append(merged)
+            new_id = next_id
+            next_id += 1
+            id_bytes[new_id] = merged
             ranks[merged] = new_id
-        merges.append((vocab[a], vocab[b]))
+            new_tokens.append(merged)
+        merges.append((id_bytes[a], id_bytes[b]))
         if progress:
-            progress(len(vocab), merged, count)
+            progress(next_id, merged, count)
 
         changed: set[Pair] = set()
         for wi in list(where.pop(best, ())):
@@ -180,10 +207,52 @@ def _train_from_counts(
                 where.pop(pair, None)
             else:
                 push(pair)
+    return merges, stopped, new_tokens
 
-    specials = {tok: len(vocab) + i for i, tok in enumerate(special_tokens)}
-    enc = Encoding(name, pat_str=pat_str, mergeable_ranks=ranks, special_tokens=specials,
-                   backend="python")
+
+def extend_bpe(
+    base: Encoding,
+    texts: Iterable[str],
+    n_new: int,
+    *,
+    min_frequency: int = 2,
+    name: str | None = None,
+    backend: Backend | None = None,
+    num_threads: int | None = None,
+) -> TrainResult:
+    """Continue BPE training from `base` on new (e.g. domain) text, adding up to `n_new` tokens.
+
+    Each distinct pre-tokenized chunk starts as its `base` encoding, and merges are learned on
+    top. Base tokens keep their ids; new tokens get ids after the base's largest id (special
+    tokens included), so they rank after every base merge: encoding applies the base
+    segmentation first, then the new merges. Hence the extended encoding never produces *more*
+    tokens than `base` for any text, and is identical to `base` on text where no new merge
+    applies."""
+    if n_new < 0:
+        raise ValueError("n_new must be >= 0")
+    if min_frequency < 1:
+        raise ValueError("min_frequency must be >= 1")
+    backend = _backend.resolve(backend)
+    texts = [base._normalize(t) for t in texts]
+    next_id = base.max_token_value + 1
+    ranks = dict(base.mergeable_ranks)
+    if backend == "rust":
+        new_tokens, merges, stopped = _backend.core().extend(
+            texts, ranks, base.pat_str, next_id, n_new, min_frequency, num_threads
+        )
+        merges = list(merges)
+        for i, tok in enumerate(new_tokens):
+            ranks[tok] = next_id + i
+    else:
+        counts = count_chunks(texts, base.pat_str)
+        words = [byte_pair_encode(chunk, base.mergeable_ranks) for chunk in counts]
+        id_bytes = {i: t for t, i in ranks.items()}
+        merges, stopped, _ = _learn_merges(
+            id_bytes, ranks, next_id, words, list(counts.values()), n_new, min_frequency
+        )
+    enc = Encoding(name or f"{base.name}+{n_new}", pat_str=base.pat_str, mergeable_ranks=ranks,
+                   special_tokens=base.special_tokens, normalizer=base.normalizer,
+                   backend=backend)
     return TrainResult(enc, merges, stopped)
 
 
