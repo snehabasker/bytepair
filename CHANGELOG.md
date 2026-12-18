@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [Unreleased]
+
+### Fixed
+- HF parity tests work with tokenizers 1.0, which moved `encode`/`decode` to
+  `Tokenizer.compile()`; still tested against 0.23. `benchmarks/hf_compare.py` uses the
+  compiled tokenizer.
+
+### Changed
+- README: the speed comparison with `tokenizers` now covers 1.0, which encodes 5-9x faster
+  than bytepair (bytepair was 6-14x faster than 0.23).
+
 ## [0.1.0] - 2026-12-11
 
 First release.

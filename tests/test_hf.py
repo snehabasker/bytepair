@@ -23,8 +23,21 @@ EDGE = [
 ]
 
 
+_COMPILED: dict[int, tuple] = {}
+
+
+def hf_runtime(tok):
+    """tokenizers 1.0 moved encode()/decode() to the CompiledTokenizer returned by
+    tok.compile(); 0.x has them on the Tokenizer. Compile once per tokenizer."""
+    if not hasattr(tok, "compile"):
+        return tok
+    if id(tok) not in _COMPILED:
+        _COMPILED[id(tok)] = (tok, tok.compile())  # keep tok alive so its id stays unique
+    return _COMPILED[id(tok)][1]
+
+
 def hf_ids(tok, text):
-    return tok.encode(text, add_special_tokens=False).ids
+    return hf_runtime(tok).encode(text, add_special_tokens=False).ids
 
 
 @pytest.fixture(scope="module", params=[patterns.CL100K, patterns.R50K, patterns.O200K])
@@ -54,7 +67,7 @@ def test_export_matches_tokenizers_random(exported, text):
     text = text.encode("utf-8", "surrogatepass").decode("utf-8", "replace")
     ids = enc.encode(text, allowed_special="all")
     assert hf_ids(tok, text) == ids
-    assert tok.decode(ids, skip_special_tokens=False) == enc.decode(ids)
+    assert hf_runtime(tok).decode(ids, skip_special_tokens=False) == enc.decode(ids)
 
 
 def test_round_trip(exported):

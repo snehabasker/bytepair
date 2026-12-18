@@ -46,6 +46,8 @@ def main() -> int:
     for model in a.models:
         path = str(fetch_hf_tokenizer(model))
         ours, theirs = from_hf(path), tokenizers.Tokenizer.from_file(path)
+        if hasattr(theirs, "compile"):  # tokenizers 1.0: encoding lives on the compiled form
+            theirs = theirs.compile()
         hf_ids = [e.ids for e in theirs.encode_batch(docs, add_special_tokens=False)]
         our_ids = ours.encode_batch(docs, allowed_special="all")
         mismatched = sum(x != y for x, y in zip(our_ids, hf_ids, strict=True))
