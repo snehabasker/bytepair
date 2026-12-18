@@ -107,9 +107,16 @@ What the mapping has to get right:
   `encode(text, add_special_tokens=False)` is `encode(text, allowed_special="all")`.
 - **Normalizers**: NFC / NFKC (Qwen2 uses NFC) via `Encoding(normalizer=...)`.
 
-Speed against `tokenizers` on the same corpus (`benchmarks/hf_compare.py`): batch 6.1× (GPT-2)
-and 8.9× (Qwen2.5); one text at a time 11–14×. Not like-for-like: `tokenizers` builds full
-`Encoding` objects (offsets, masks), bytepair returns ids.
+Speed against `tokenizers` (`benchmarks/hf_compare.py`, ids identical on every file):
+
+| `tokenizers` version | batch | one text at a time |
+|---|---|---|
+| 0.23 (Python 3.10 stdlib, 19.5 MB) | bytepair 6.1× (GPT-2), 8.9× (Qwen2.5) faster | 11–14× faster |
+| **1.0** (Python 3.12 stdlib, 5 MB) | bytepair **5–7× slower** (62–85 vs 409–466 MB/s) | **8–9× slower** |
+
+`tokenizers` 1.0 (December 2026) rewrote encoding around `Tokenizer.compile()` and is now much
+faster than bytepair. bytepair's advantages over it are training speed, tiktoken compatibility
+and a readable reference implementation, not encoding throughput against 1.0.
 
 ## Performance
 
