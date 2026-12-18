@@ -15,13 +15,18 @@ See [ROADMAP.md](ROADMAP.md) for what's next.
 
 ## Install
 
+Prebuilt wheels (no Rust needed) are attached to the
+[v0.1.0 release](https://github.com/snehabasker/bytepair/releases/tag/v0.1.0): Linux (x86_64,
+aarch64), macOS (x86_64, arm64) and Windows x64, one abi3 wheel per platform for every
+Python >= 3.10. For example, on Windows:
+
 ```
-pip install bytepair
+pip install https://github.com/snehabasker/bytepair/releases/download/v0.1.0/bytepair-0.1.0-cp310-abi3-win_amd64.whl
 ```
 
-Wheels for Linux (x86_64, aarch64), macOS (x86_64, arm64) and Windows, one per platform for
-every Python ≥ 3.10 (abi3). Until the first PyPI release, install from source with a Rust
-toolchain: `pip install git+https://github.com/snehabasker/bytepair`.
+From source (needs a Rust toolchain): `pip install git+https://github.com/snehabasker/bytepair`.
+PyPI publishing (`pip install bytepair`) is wired up in `release.yml` and waits on the PyPI
+trusted-publisher setup.
 
 ## Use
 
