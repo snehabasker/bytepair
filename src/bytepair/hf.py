@@ -14,7 +14,8 @@ whole pieces directly.
 
 HF semantics mapped onto `Encoding`:
 - every `added_tokens` entry becomes a special token. HF always splits them out, so the HF
-  equivalent of `tokenizer.encode(text, add_special_tokens=False)` is
+  equivalent of `tokenizer.encode(text, add_special_tokens=False)` (tokenizers 1.0:
+  `tokenizer.compile().encode(...)`) is
   `enc.encode(text, allowed_special="all")`;
 - an `NFC`/`NFKC` normalizer becomes `Encoding(normalizer=...)`.
 """
